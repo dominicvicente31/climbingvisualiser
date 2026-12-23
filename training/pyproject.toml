@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "climb"
+version = "0.1.0"
+description = "Training + simulation for the boulder-climbing agent"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy",
+  "gymnasium",
+  "stable-baselines3",
+  "sb3-contrib",
+  "torch",
+  "onnx",
+  "onnxscript",
+  "onnxruntime",
+  "trimesh",
+  "tensorboard",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["climb"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

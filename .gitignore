@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-lib/
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+training/runs/
+web/public/models/*.onnx
+web/public/boulders/
+assets/rocks/raw/
+assets/rocks/baked/
+.env
+.DS_Store
