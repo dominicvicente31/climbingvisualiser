@@ -1,57 +1,74 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../sim/ClimbSim';
+import type { ViewportUniform } from '../scene/dotMaterial';
+import type { DotStyle } from '../scene/dots';
+import { Skeleton } from './Skeleton';
+import { ClimberDotView, ClimberSolidView } from './ClimberViews';
 
-const LIMB_COLORS = [0xff6b6b, 0xffa94d, 0x4dabf7, 0x69db7c]; // LH, RH, LF, RF
+export type ClimberStyle = 'dots' | 'solid';
 
-/** Visual stick-figure climber. Pure rendering: all state comes from ClimbSim via setPose(). */
+/**
+ * Visual climber. Pure rendering: all state comes from ClimbSim via setPose(). Owns one pure
+ * Skeleton (fixed bones, IK, easing, falls) and two views that read it: solid and dots.
+ */
 export class ClimberRig {
   readonly group = new THREE.Group();
-  private torso = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 16), new THREE.MeshStandardMaterial({ color: 0xf8f9fa }));
-  private head = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 16), new THREE.MeshStandardMaterial({ color: 0xffd8a8 }));
-  private hands: THREE.Mesh[] = LIMB_COLORS.map(
-    (c) => new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 12), new THREE.MeshStandardMaterial({ color: c })),
-  );
-  private lines: THREE.LineSegments;
-  private cur = { com: new THREE.Vector3(), limbs: LIMB_COLORS.map(() => new THREE.Vector3()) };
-  private tgt = { com: new THREE.Vector3(), limbs: LIMB_COLORS.map(() => new THREE.Vector3()) };
-  private first = true;
+  readonly skeleton = new Skeleton();
+  private solid: ClimberSolidView;
+  private dots: ClimberDotView;
+  private style: ClimberStyle = 'dots';
+  private hasPose = false;
 
-  constructor() {
-    this.group.add(this.torso, this.head, ...this.hands);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(LIMB_COLORS.length * 6), 3));
-    this.lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xdee2e6 }));
-    this.lines.frustumCulled = false;
-    this.group.add(this.lines);
+  constructor(dotStyle: DotStyle, viewport: ViewportUniform, private reducedMotion = false) {
+    this.solid = new ClimberSolidView(this.skeleton);
+    this.dots = new ClimberDotView(this.skeleton, dotStyle.climberCount, dotStyle.climberColor, dotStyle.climberSize, viewport);
+    this.group.add(this.solid.group, this.dots.points);
+    this.group.visible = false;
+    this.setStyle('dots');
   }
 
-  setPose(com: Vec3, limbs: Vec3[]): void {
-    this.tgt.com.set(...com);
-    limbs.forEach((p, i) => this.tgt.limbs[i].set(...p));
-    if (this.first) {
-      this.cur.com.copy(this.tgt.com);
-      this.cur.limbs.forEach((v, i) => v.copy(this.tgt.limbs[i]));
-      this.first = false;
-    }
+  get dotCount(): number {
+    return this.dots.dots.count;
+  }
+
+  setStyle(style: ClimberStyle): void {
+    this.style = style;
+    this.solid.group.visible = style === 'solid';
+    this.dots.points.visible = style === 'dots';
+  }
+
+  /** Latest sim pose: COM, attached hold positions and their normals (LH, RH, LF, RF). */
+  setPose(com: Vec3, limbs: Vec3[], normals: Vec3[]): void {
+    if (this.reducedMotion) this.skeleton.snap();
+    this.skeleton.setTarget(com, limbs, normals);
+    this.hasPose = true;
+    this.group.visible = true;
+    this.redraw();
   }
 
   snap(): void {
-    this.first = true;
+    this.skeleton.snap();
   }
 
-  /** Call every frame; eases the figure toward the latest pose. */
+  /** Rigid fall from the current pose (callers skip this under prefers-reduced-motion). */
+  fall(): void {
+    this.skeleton.startFall(0);
+  }
+
+  /** Call every frame; eases the skeleton toward the latest pose. */
   update(dt: number): void {
-    const k = 1 - Math.exp(-12 * dt);
-    this.cur.com.lerp(this.tgt.com, k);
-    this.cur.limbs.forEach((v, i) => v.lerp(this.tgt.limbs[i], k));
-    this.torso.position.copy(this.cur.com);
-    this.head.position.copy(this.cur.com).add(new THREE.Vector3(0, 0.1, 0));
-    const attr = this.lines.geometry.getAttribute('position') as THREE.BufferAttribute;
-    this.cur.limbs.forEach((p, i) => {
-      this.hands[i].position.copy(p);
-      attr.setXYZ(i * 2, this.cur.com.x, this.cur.com.y, this.cur.com.z);
-      attr.setXYZ(i * 2 + 1, p.x, p.y, p.z);
-    });
-    attr.needsUpdate = true;
+    if (!this.hasPose) return;
+    this.skeleton.update(dt);
+    this.redraw();
+  }
+
+  private redraw(): void {
+    if (this.style === 'solid') this.solid.update();
+    else this.dots.update();
+  }
+
+  dispose(): void {
+    this.solid.dispose();
+    this.dots.dispose();
   }
 }
