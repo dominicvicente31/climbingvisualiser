@@ -49,7 +49,7 @@ export const DOT_STYLE: DotStyle = {
   light: [0.5, 0.8, 0.35],
   rockLift: 0.004,
   climberColor: '#ffa94d',
-  climberSize: 0.02,
+  climberSize: 0.01,
   climberCount: 800,
   groundColor: '#59606b',
   groundSize: 0.011,

@@ -77,7 +77,7 @@ Everything is a round dot on a flat background. Density carries the shading, not
 |---|---|---|---|---|
 | Background | none | `#14161a` | n/a | flat fill |
 | Boulder | 16,000 (8,000 when container < 700 px wide) | `#d0dae6` | 0.013 | area-weighted surface samples kept with p = 0.08 + 0.92 * max(0, n·L), L = normalize(0.5, 0.8, 0.35); lifted 0.004 along the normal |
-| Climber | 800, fixed seed | `#ffa94d` | 0.020 | same hue and size for every part and both sides |
+| Climber | 800, fixed seed | `#ffa94d` | 0.010 | same hue and size for every part and both sides |
 | Ground | 7,000 | `#59606b` | 0.011 | uniform in a radius-4 disc around the boulder, kept with p = exp(-(r/1.8)^2), skipping the boulder footprint |
 | Hold marks | floor(remaining / holds), at most 20, dropped if < 2 | `#f4f8fc` | 0.013 | disc on the hold's tangent plane, radius 0.035 * (1.2 - 0.8 q): better holds give tighter clusters |
 
