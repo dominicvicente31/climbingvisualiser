@@ -8,6 +8,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import torch
+
 from sb3_contrib import MaskablePPO
 from sb3_contrib.common.wrappers import ActionMasker
 from stable_baselines3.common.env_util import make_vec_env
@@ -32,7 +34,9 @@ def main() -> None:
     ap.add_argument("--rocks-dir", type=Path, default=None)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--vec", choices=["dummy", "subproc"], default="dummy")
+    ap.add_argument("--torch-threads", type=int, default=1)
     args = ap.parse_args()
+    torch.set_num_threads(args.torch_threads)
     args.out.mkdir(parents=True, exist_ok=True)
 
     boulder_fn, eval_fn = None, None
