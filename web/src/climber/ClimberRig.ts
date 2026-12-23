@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Vec3 } from '../sim/ClimbSim';
+import type { BodyFrame, Vec3 } from '../sim/ClimbSim';
 import type { ViewportUniform } from '../scene/dotMaterial';
 import type { DotStyle } from '../scene/dots';
 import { Skeleton } from './Skeleton';
@@ -37,10 +37,10 @@ export class ClimberRig {
     this.dots.points.visible = style === 'dots';
   }
 
-  /** Latest sim pose: COM, attached hold positions and their normals (LH, RH, LF, RF). */
-  setPose(com: Vec3, limbs: Vec3[], normals: Vec3[]): void {
+  /** Latest sim pose: torso frame (sim.bodyFrame()) and attached hold positions (LH, RH, LF, RF). */
+  setPose(frame: BodyFrame, limbs: Vec3[]): void {
     if (this.reducedMotion) this.skeleton.snap();
-    this.skeleton.setTarget(com, limbs, normals);
+    this.skeleton.setTarget(frame, limbs);
     this.hasPose = true;
     this.group.visible = true;
     this.redraw();
