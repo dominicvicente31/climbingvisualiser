@@ -40,7 +40,7 @@ A website widget: a generated 3D boulder with a small climber that has learned t
 | Sim constants + obs/action layout (versioned) | `shared/sim_spec.json` | you | `sim.py`, `ClimbSim.ts` |
 | Boulder JSON | `shared/boulder.schema.json` | `boulder.py`, `bake_boulders.py`, `ingest_meshes.py` | `ClimbSim.ts`, `dataset.py` |
 | Policy file | `climber.onnx` (`obs[B,69] -> logits[B,32]`) + `climber.meta.json` | `export_onnx.py` | `policy.ts` |
-| Parity fixture | `shared/fixtures/parity_v1.json` | `make_parity_fixture.py` | `pytest`, `vitest` |
+| Parity fixture | `shared/fixtures/parity_v2.json` | `make_parity_fixture.py` | `pytest`, `vitest` |
 
 ## Embedding in your website
 

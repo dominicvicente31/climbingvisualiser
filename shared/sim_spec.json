@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "_comment": "Single source of truth for the climbing simulation. Read by training/climb/sim.py AND web/src/sim/ClimbSim.ts. Change a value here and both sides change. Bump 'version' when obs/action layout changes (old ONNX models become invalid).",
+  "version": 2,
+  "_comment": "Single source of truth for the climbing simulation. Read by training/climb/sim.py AND web/src/sim/ClimbSim.ts. Change a value here and both sides change. v2 = Option A rescale (climber H ~0.45, boulder ~3H): reach/body_offset/topout_margin x0.357, hold generator constants moved here. Bump 'version' when obs/action layout changes (old ONNX models become invalid).",
   "limb_names": [
     "LH",
     "RH",
@@ -11,8 +11,8 @@
   "k": 8,
   "obs_dim": 69,
   "n_actions": 32,
-  "reach": 0.7,
-  "body_offset": 0.25,
+  "reach": 0.25,
+  "body_offset": 0.09,
   "max_steps": 200,
   "fall_base": 0.15,
   "fall_unstable": 0.1,
@@ -20,5 +20,9 @@
   "invalid_penalty": -0.05,
   "fall_penalty": -1.0,
   "topout_bonus": 1.0,
-  "topout_margin": 0.15
+  "topout_margin": 0.05,
+  "hold_min_sep": 0.08,
+  "hold_min_sep_floor": 0.01,
+  "default_n_holds": 470,
+  "mesh_n_holds": 630
 }
