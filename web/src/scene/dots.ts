@@ -1,0 +1,242 @@
+// Dot look: one style object plus pure, seeded samplers (no Three.js, no Math.random).
+// Same boulder seed + same geometry -> same dots, every time. Tested in dots.test.ts.
+import { mulberry32 } from '../boulder/noise';
+
+export interface DotStyle {
+  background: string;
+  /** rock surface dots */
+  rockColor: string;
+  rockSize: number;
+  rockCount: number;
+  /** rock dot count when the container is narrower than narrowWidthPx */
+  rockCountNarrow: number;
+  narrowWidthPx: number;
+  /** keep probability = rockFloor + (1 - rockFloor) * max(0, n·L) */
+  rockFloor: number;
+  light: [number, number, number];
+  /** dots are pushed this far out along the normal so they sit just in front of the depth mask */
+  rockLift: number;
+  climberColor: string;
+  climberSize: number;
+  climberCount: number;
+  groundColor: string;
+  groundSize: number;
+  groundCount: number;
+  groundRadius: number;
+  /** keep probability = exp(-(r / groundFalloff)^2) */
+  groundFalloff: number;
+  /** hold marks: small brighter clusters of rock-hued dots. holdDotsMax = 0 disables them. */
+  holdColor: string;
+  holdSize: number;
+  holdDotsMax: number;
+  holdDotsMin: number;
+  /** cluster radius for a quality-0 hold; quality-1 holds are tighter */
+  holdSpread: number;
+  /** total point budget; clamped to HARD_POINT_CAP */
+  maxPoints: number;
+}
+
+export const HARD_POINT_CAP = 25_000;
+
+export const DOT_STYLE: DotStyle = {
+  background: '#14161a',
+  rockColor: '#d0dae6',
+  rockSize: 0.013,
+  rockCount: 16_000,
+  rockCountNarrow: 8_000,
+  narrowWidthPx: 700,
+  rockFloor: 0.08,
+  light: [0.5, 0.8, 0.35],
+  rockLift: 0.004,
+  climberColor: '#ffa94d',
+  climberSize: 0.02,
+  climberCount: 800,
+  groundColor: '#59606b',
+  groundSize: 0.011,
+  groundCount: 7_000,
+  groundRadius: 4,
+  groundFalloff: 1.8,
+  holdColor: '#f4f8fc',
+  holdSize: 0.013,
+  holdDotsMax: 20,
+  holdDotsMin: 2,
+  holdSpread: 0.035,
+  maxPoints: HARD_POINT_CAP,
+};
+
+export function resolveDotStyle(overrides: Partial<DotStyle> = {}): DotStyle {
+  return { ...DOT_STYLE, ...overrides };
+}
+
+export interface DotBudget {
+  rock: number;
+  ground: number;
+  climber: number;
+  holdsEach: number;
+  holdTotal: number;
+  total: number;
+}
+
+/**
+ * Dot counts for a container width and hold count. Never exceeds min(maxPoints, 25,000):
+ * climber first (fixed), then ground, then rock are scaled down if overrides ask for too much;
+ * hold marks get whatever remains, floor(remaining / holds), and are dropped entirely when that
+ * falls below holdDotsMin (e.g. ~470 holds leave 1,200 / 470 = 2 each; more holds -> none).
+ */
+export function dotBudget(widthPx: number, holdCount: number, style: DotStyle = DOT_STYLE): DotBudget {
+  const cap = Math.min(style.maxPoints, HARD_POINT_CAP);
+  const climber = Math.min(style.climberCount, cap);
+  const ground = Math.min(style.groundCount, cap - climber);
+  const wanted = widthPx < style.narrowWidthPx ? style.rockCountNarrow : style.rockCount;
+  const rock = Math.max(0, Math.min(wanted, cap - climber - ground));
+  const remaining = cap - climber - ground - rock;
+  let holdsEach = holdCount > 0 ? Math.min(style.holdDotsMax, Math.floor(remaining / holdCount)) : 0;
+  if (holdsEach < style.holdDotsMin) holdsEach = 0;
+  const holdTotal = holdsEach * holdCount;
+  return { rock, ground, climber, holdsEach, holdTotal, total: rock + ground + climber + holdTotal };
+}
+
+export interface SurfaceArrays {
+  /** xyz per vertex */
+  positions: ArrayLike<number>;
+  /** xyz per vertex (smooth vertex normals) */
+  normals: ArrayLike<number>;
+  /** triangle vertex indices; omit for non-indexed geometry */
+  index?: ArrayLike<number> | null;
+}
+
+/**
+ * Area-weighted surface samples, each kept with probability floor + (1 - floor) * max(0, n·L),
+ * until exactly `count` dots are kept. Density carries the shading; every dot is the same color.
+ */
+export function sampleSurfaceDots(
+  surf: SurfaceArrays,
+  count: number,
+  seed: number,
+  light: [number, number, number],
+  floor: number,
+  lift = 0,
+): Float32Array {
+  const P = surf.positions, N = surf.normals;
+  const triCount = surf.index ? surf.index.length / 3 : P.length / 9;
+  const vi = (t: number, k: number) => (surf.index ? surf.index[t * 3 + k] : t * 3 + k);
+  const cdf = new Float64Array(triCount);
+  let total = 0;
+  for (let t = 0; t < triCount; t++) {
+    const a = vi(t, 0) * 3, b = vi(t, 1) * 3, c = vi(t, 2) * 3;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+    const wx = P[c] - P[a], wy = P[c + 1] - P[a + 1], wz = P[c + 2] - P[a + 2];
+    total += 0.5 * Math.hypot(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx);
+    cdf[t] = total;
+  }
+  const ll = Math.hypot(...light);
+  const L = [light[0] / ll, light[1] / ll, light[2] / ll];
+  const rng = mulberry32(seed);
+  const out = new Float32Array(count * 3);
+  let kept = 0;
+  const maxTries = count * 400;
+  for (let tries = 0; kept < count && tries < maxTries && total > 0; tries++) {
+    const r = rng() * total;
+    let lo = 0, hi = triCount - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cdf[mid] < r) lo = mid + 1;
+      else hi = mid;
+    }
+    let u = rng(), v = rng();
+    if (u + v > 1) {
+      u = 1 - u;
+      v = 1 - v;
+    }
+    const w = 1 - u - v;
+    const a = vi(lo, 0) * 3, b = vi(lo, 1) * 3, c = vi(lo, 2) * 3;
+    let nx = N[a] * w + N[b] * u + N[c] * v;
+    let ny = N[a + 1] * w + N[b + 1] * u + N[c + 1] * v;
+    let nz = N[a + 2] * w + N[b + 2] * u + N[c + 2] * v;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    nx /= nl;
+    ny /= nl;
+    nz /= nl;
+    const keep = floor + (1 - floor) * Math.max(0, nx * L[0] + ny * L[1] + nz * L[2]);
+    if (rng() >= keep) continue;
+    out[kept * 3] = P[a] * w + P[b] * u + P[c] * v + nx * lift;
+    out[kept * 3 + 1] = P[a + 1] * w + P[b + 1] * u + P[c + 1] * v + ny * lift;
+    out[kept * 3 + 2] = P[a + 2] * w + P[b + 2] * u + P[c + 2] * v + nz * lift;
+    kept++;
+  }
+  return kept === count ? out : out.slice(0, kept * 3);
+}
+
+/** Ellipse (xz) the ground sampler skips: the boulder's footprint, where ground dots would be hidden. */
+export interface Footprint {
+  cx: number;
+  cz: number;
+  rx: number;
+  rz: number;
+}
+
+/**
+ * Ground dots on y = `y` within `radius` of (cx, cz), kept with probability exp(-(r / falloff)^2)
+ * so the ground fades out. Points inside `footprint` are skipped (they'd be under the rock).
+ */
+export function sampleGroundDots(
+  count: number,
+  seed: number,
+  radius: number,
+  falloff: number,
+  center: [number, number] = [0, 0],
+  footprint?: Footprint,
+  y = 0.002,
+): Float32Array {
+  const rng = mulberry32(seed);
+  const out = new Float32Array(count * 3);
+  let kept = 0;
+  const maxTries = count * 400;
+  for (let tries = 0; kept < count && tries < maxTries; tries++) {
+    const r = radius * Math.sqrt(rng());
+    const a = rng() * Math.PI * 2;
+    const keep = Math.exp(-((r / falloff) ** 2));
+    if (rng() >= keep) continue;
+    const x = center[0] + r * Math.cos(a), z = center[1] + r * Math.sin(a);
+    if (footprint) {
+      const ex = (x - footprint.cx) / footprint.rx, ez = (z - footprint.cz) / footprint.rz;
+      if (ex * ex + ez * ez < 1) continue;
+    }
+    out[kept * 3] = x;
+    out[kept * 3 + 1] = y;
+    out[kept * 3 + 2] = z;
+    kept++;
+  }
+  return kept === count ? out : out.slice(0, kept * 3);
+}
+
+export interface HoldLike {
+  position: [number, number, number];
+  normal: [number, number, number];
+  quality: number;
+}
+
+/** A small disc of dots on each hold's tangent plane; better holds are tighter clusters. */
+export function sampleHoldDots(holds: HoldLike[], perHold: number, seed: number, spread: number, lift = 0.006): Float32Array {
+  const rng = mulberry32(seed);
+  const out = new Float32Array(holds.length * perHold * 3);
+  let k = 0;
+  for (const h of holds) {
+    const [nx, ny, nz] = h.normal;
+    // tangent basis
+    const ref = Math.abs(ny) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    let e1 = [ref[1] * nz - ref[2] * ny, ref[2] * nx - ref[0] * nz, ref[0] * ny - ref[1] * nx];
+    const l1 = Math.hypot(e1[0], e1[1], e1[2]) || 1;
+    e1 = e1.map((c) => c / l1);
+    const e2 = [ny * e1[2] - nz * e1[1], nz * e1[0] - nx * e1[2], nx * e1[1] - ny * e1[0]];
+    const rad = spread * (1.2 - 0.8 * Math.min(1, Math.max(0, h.quality)));
+    for (let i = 0; i < perHold; i++) {
+      const r = rad * Math.sqrt(rng());
+      const a = rng() * Math.PI * 2;
+      const c = r * Math.cos(a), s = r * Math.sin(a);
+      for (let j = 0; j < 3; j++) out[k * 3 + j] = h.position[j] + h.normal[j] * lift + e1[j] * c + e2[j] * s;
+      k++;
+    }
+  }
+  return out;
+}
