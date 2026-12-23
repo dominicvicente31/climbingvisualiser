@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .sim import SPEC
+
 
 @dataclass
 class Boulder:
@@ -50,7 +52,7 @@ class Boulder:
         return Boulder.from_json(json.loads(Path(path).read_text()))
 
 
-def make_boulder(seed: int, n_holds: int = 60, elongation: float = 1.0, roughness: float = 0.25) -> Boulder:
+def make_boulder(seed: int, n_holds: int = SPEC["default_n_holds"], elongation: float = 1.0, roughness: float = 0.25) -> Boulder:
     """PLACEHOLDER procedural boulder: holds scattered on a lumpy ellipsoid dome.
 
     Good enough to develop the sim/RL loop. Replace with mesh-based hold detection
@@ -63,7 +65,8 @@ def make_boulder(seed: int, n_holds: int = 60, elongation: float = 1.0, roughnes
 
     pts: list[np.ndarray] = []
     nrm: list[np.ndarray] = []
-    min_sep, fails = 0.22, 0
+    min_sep, fails = SPEC["hold_min_sep"], 0
+    buf = np.empty((n_holds, 3))  # placed holds, for a vectorised separation check
     while len(pts) < n_holds:
         v = rng.normal(size=3)
         v /= np.linalg.norm(v)
@@ -73,19 +76,20 @@ def make_boulder(seed: int, n_holds: int = 60, elongation: float = 1.0, roughnes
         r = 1.0 + roughness * lump / 3.0
         p = v * r * np.array([a, b, c])
         p[1] += 0.2 * b
-        if any(np.linalg.norm(p - q) < min_sep for q in pts):
+        if len(pts) and (np.linalg.norm(buf[: len(pts)] - p, axis=1) < min_sep).any():
             fails += 1
             if fails % 2000 == 0:
                 min_sep *= 0.9
             continue
         n = np.array([v[0] / a, v[1] / b, v[2] / c])  # ellipsoid gradient
+        buf[len(pts)] = p
         pts.append(p)
         nrm.append(n / np.linalg.norm(n))
     quality = rng.uniform(0.2, 1.0, size=n_holds)
     return Boulder(seed, np.array(pts), np.array(nrm), quality, "procedural")
 
 
-def boulder_from_mesh(path: Path, n_holds: int = 80, seed: int = 0, target_height: float = 1.4, source_id: str = "mesh") -> Boulder:
+def boulder_from_mesh(path: Path, n_holds: int = SPEC["mesh_n_holds"], seed: int = 0, target_height: float = 1.4, source_id: str = "mesh") -> Boulder:
     """Turn a scanned/downloaded rock mesh into a Boulder.
 
     v0 hold detection = even surface sampling + face normals; quality is a roughness

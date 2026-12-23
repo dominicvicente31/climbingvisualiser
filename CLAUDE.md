@@ -3,7 +3,7 @@
 A generative 3D boulder viewer with a small climber that learns to climb it (RL), shipped to a personal website.
 
 ## Layout
-- `shared/` contract between languages: `sim_spec.json` (constants), `boulder.schema.json`, `fixtures/parity_v1.json`
+- `shared/` contract between languages: `sim_spec.json` (constants), `boulder.schema.json`, `fixtures/parity_v2.json`
 - `training/` Python: `climb/sim.py` (pure sim), `env.py` (gym wrapper), `train.py`, `eval.py`, `export_onnx.py`
 - `web/` TypeScript + Three.js: `sim/ClimbSim.ts` (twin of sim.py), `scene/`, `climber/`, `agent/policy.ts`, `embed.ts` (public API)
 - `assets/rocks/` open-source meshes + `manifest.json` (license per rock)

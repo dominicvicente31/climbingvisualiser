@@ -40,7 +40,7 @@ A website widget: a generated 3D boulder with a small climber that has learned t
 | Sim constants + obs/action layout (versioned) | `shared/sim_spec.json` | you | `sim.py`, `ClimbSim.ts` |
 | Boulder JSON | `shared/boulder.schema.json` | `boulder.py`, `bake_boulders.py`, `ingest_meshes.py` | `ClimbSim.ts`, `dataset.py` |
 | Policy file | `climber.onnx` (`obs[B,69] -> logits[B,32]`) + `climber.meta.json` | `export_onnx.py` | `policy.ts` |
-| Parity fixture | `shared/fixtures/parity_v1.json` | `make_parity_fixture.py` | `pytest`, `vitest` |
+| Parity fixture | `shared/fixtures/parity_v2.json` | `make_parity_fixture.py` | `pytest`, `vitest` |
 
 ## Embedding in your website
 
@@ -55,10 +55,62 @@ A website widget: a generated 3D boulder with a small climber that has learned t
 ```
 In React/Next: call `mountBoulderClimber` in `useEffect` and return the handle's `dispose` as the cleanup. Note the lib build emits a lazy onnxruntime chunk (large); it only loads when `modelUrl` resolves, and you can self-host the `.wasm` files for production.
 
+## Rendering: dot mode and the climber figure
+
+Rendering never contains sim logic: `ClimbSim -> BoulderScene.syncClimber -> ClimberRig -> Skeleton`, and both views read the skeleton's joints.
+
+| File | Role |
+|---|---|
+| `web/src/scene/dots.ts` | `DOT_STYLE`, `dotBudget()`, pure seeded samplers (rock surface, ground, hold marks) |
+| `web/src/scene/dotMaterial.ts` | round, world-sized point sprite shader |
+| `web/src/climber/Skeleton.ts` | pure skeleton: proportions, two-bone IK, easing, rigid falls (no Three.js) |
+| `web/src/climber/climberDots.ts` | 800 bone-bound climber dots (pure) |
+| `web/src/climber/ClimberViews.ts` | solid view (cylinders + spheres) and dot view |
+
+`mountBoulderClimber(el, { style: 'dots' | 'solid', dots: Partial<DotStyle> })`. `'dots'` is the default; a "Solid view / Dot view" button in the panel toggles at runtime.
+
+### DOT_STYLE
+
+Everything is a round dot on a flat background. Density carries the shading, not brightness. The climber is a separate cloud with a different hue.
+
+| Element | Dots | Color | Size (world) | Rule |
+|---|---|---|---|---|
+| Background | none | `#14161a` | n/a | flat fill |
+| Boulder | 16,000 (8,000 when container < 700 px wide) | `#d0dae6` | 0.013 | area-weighted surface samples kept with p = 0.08 + 0.92 * max(0, n·L), L = normalize(0.5, 0.8, 0.35); lifted 0.004 along the normal |
+| Climber | 800, fixed seed | `#ffa94d` | 0.020 | same hue and size for every part and both sides |
+| Ground | 7,000 | `#59606b` | 0.011 | uniform in a radius-4 disc around the boulder, kept with p = exp(-(r/1.8)^2), skipping the boulder footprint |
+| Hold marks | floor(remaining / holds), at most 20, dropped if < 2 | `#f4f8fc` | 0.013 | disc on the hold's tangent plane, radius 0.035 * (1.2 - 0.8 q): better holds give tighter clusters |
+
+- Hard budget is 25,000 points (`HARD_POINT_CAP`). `dotBudget()` clamps any override. "Remaining" for hold marks is what the wide layout leaves (25,000 - 16,000 - 7,000 - 800 = 1,200), so 470 holds get 2 dots each, and narrow screens don't get more.
+- A depth-only copy of the rock mesh (`colorWrite: false`, polygon offset, drawn first) hides far-side dots. No lines, meshes or outlines are visible in dot mode.
+- Rock, ground and hold dots are seeded from the boulder seed (mulberry32): same seed gives the same dots, with no shimmer. There is no `Math.random()` in rendering.
+
+### Climber figure (fixed build)
+
+H = `reach / 0.55`, with `reach` taken from `shared/sim_spec.json` (spec v2: reach 0.25, so H = 0.4545). Procedural boulders are 1.23 to 1.39 tall, so figure/boulder height is about 0.35 (0.33 to 0.37). At the old reach of 0.7 it was 0.97.
+
+| Part | Size (fraction of H) | Joint rule |
+|---|---|---|
+| Head | radius 0.07, center 0.13 above the neck | rigid on torso |
+| Torso | 0.30 long (pelvis to neck), radius 0.09; neck 0.15 above the COM | COM (`sim.com()`) is the torso center |
+| Shoulders | 0.15 above the COM, 0.115 either side | fixed on torso |
+| Hips | 0.15 below the COM, 0.075 either side | fixed on torso |
+| Arm | upper 0.20 + forearm 0.20 | elbow bends 10° to 170° toward down + outward |
+| Leg | thigh 0.24 + shin 0.24 | knee bends 10° to 170° toward outward + away from the rock |
+
+- **Bones are fixed.** Every bone stays within 1e-6 of the table on every frame (tested over 500 frames of a heuristic climb, including falls).
+- **Reach.** A limb reaches by bending, never by lengthening. Full extension is the 10° bend (0.9962 × the limb length). A hold beyond that, or closer than the 170° bend, makes the limb point straight at it at that extension.
+- **Torso frame.** Forward is the negative mean normal of the attached holds. Up is world up projected onto the surface tangent plane, with some world up blended back in when that projection is shorter than 0.3, so the head always stays above the hips.
+- **Symmetry.** Left and right are mirror images; only the limb order (LH, RH, LF, RF) tells them apart.
+- **Easing.** The COM, the torso frame and the IK *targets* are eased (rate 10/s; hands and feet at most 4 H/s, COM at most 2.5 H/s). Bones are re-solved from IK every frame, so easing never changes a length. Under `prefers-reduced-motion`, poses snap instead.
+- **Falls are rigid.** On `event === 'fall'`, the frozen skeleton rotates up to 0.9 rad away from the rock about the COM, drifts outward and drops under gravity until it reaches the ground. It does this for 1.1 s before the climb resets. This is skipped under reduced motion.
+- **Dot allocation.** The 800 dots are stored as (bone, t, offset in the bone frame) and drawn from a fixed seed, so they are the same on every boulder. Shares: head 12% (sphere shell, r 0.07 H), torso 28% (cylinder shell, r 0.09 H), each arm 12% (r 0.025 H), each leg 18% (r 0.035 H). The last 15% of each limb gets 1.3× density, and the total stays exactly 800.
+- **Camera.** The orbit target pans toward the point halfway between the boulder center and the climber. A new boulder starts on a three-quarter view of the climber's side, pulled back for portrait containers.
+
 ## Known simplifications (intentional for v0)
 - Procedural hold placement in Python (ellipsoid dome) and TS (displaced icosphere) differ. Fine because training and the viewer can share baked boulders (`bake_boulders.py`); unify later with mesh-based hold detection in both.
 - Falls are probabilistic (hold quality + stability), not physical.
-- The climber is a stick figure; limb motion is eased, not IK.
+- The climber is a fixed-proportion skeleton with analytic two-bone IK, not a physics body. Holds the sim allows (up to 0.55 H from the COM) can still be out of a limb's reach from its shoulder or hip; that limb then points straight at the hold at full extension (about 78% of limbs sit exactly on their hold during heuristic climbs at spec v2).
 
 ## Risks
 | Risk | Mitigation |

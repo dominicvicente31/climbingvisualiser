@@ -4,6 +4,13 @@ import { loadPolicy, type Policy } from './agent/policy';
 import { BoulderScene } from './scene/BoulderScene';
 import { ClimbSim } from './sim/ClimbSim';
 import { mulberry32 } from './boulder/noise';
+import type { DotStyle } from './scene/dots';
+import type { ClimberStyle } from './climber/ClimberRig';
+
+export { DOT_STYLE, type DotStyle } from './scene/dots';
+
+/** Length of the rigid fall animation before the climb resets (skipped under prefers-reduced-motion). */
+const FALL_MS = 1100;
 
 export interface BoulderClimberOptions {
   /** URL of the exported ONNX policy. Omit/missing -> heuristic baseline. */
@@ -11,6 +18,10 @@ export interface BoulderClimberOptions {
   seed?: number;
   showControls?: boolean;
   stepMs?: number;
+  /** 'dots' (default): everything drawn as round dots. 'solid': shaded meshes. */
+  style?: ClimberStyle;
+  /** Retune the dot look (colors, sizes, densities). Total points are always capped at 25,000. */
+  dots?: Partial<DotStyle>;
 }
 
 export interface BoulderClimberHandle {
@@ -29,7 +40,8 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
   const stage = document.createElement('div');
   stage.className = 'bc-stage';
   container.appendChild(stage);
-  const scene = new BoulderScene(stage);
+  const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const scene = new BoulderScene(stage, { style: opts.style ?? 'dots', dots: opts.dots, reducedMotion });
 
   let params: BoulderParams = { ...DEFAULT_PARAMS, seed: opts.seed ?? DEFAULT_PARAMS.seed };
   let sim: ClimbSim;
@@ -62,6 +74,17 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
     scene.syncClimber(sim);
     setStatus(`${policy.name} · seed ${params.seed} · step ${sim.steps} · ${r.event}`);
     if (r.terminated || r.truncated) {
+      if (r.event === 'fall' && !reducedMotion) {
+        scene.fall(); // rigid: the whole figure tips and drops as one piece
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          if (disposed) return;
+          sim.reset();
+          scene.syncClimber(sim, true);
+          schedule(700);
+        }, FALL_MS);
+        return;
+      }
       sim.reset();
       scene.syncClimber(sim, true);
       return schedule(1500);
@@ -81,6 +104,7 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
       <button data-a="new">New boulder</button>
       <button data-a="restart">Restart climb</button>
       <button data-a="pause">Pause</button>
+      <button data-a="style">${scene.getStyle() === 'dots' ? 'Solid view' : 'Dot view'}</button>
       <label>Roughness <input data-p="roughness" type="range" min="0" max="0.8" step="0.05" value="${params.roughness}"></label>
       <label>Elongation <input data-p="elongation" type="range" min="0.7" max="1.6" step="0.05" value="${params.elongation}"></label>
       <div class="bc-status"></div>`;
@@ -90,6 +114,11 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
       const a = (e.target as HTMLElement).dataset.a;
       if (a === 'new') newBoulder();
       if (a === 'restart') handle.restart();
+      if (a === 'style') {
+        const next = scene.getStyle() === 'dots' ? 'solid' : 'dots';
+        scene.setStyle(next);
+        (e.target as HTMLElement).textContent = next === 'dots' ? 'Solid view' : 'Dot view';
+      }
       if (a === 'pause') {
         paused = !paused;
         (e.target as HTMLElement).textContent = paused ? 'Resume' : 'Pause';

@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from .env import ClimbEnv
-from .splits import HELDOUT_SEEDS
+from .splits import HELDOUT_SEEDS, VAL_SEEDS
 
 
 def evaluate(model, n_episodes: int = 100, seed_range=HELDOUT_SEEDS, boulder_fn=None) -> dict:
@@ -43,10 +43,12 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", type=Path, default=None, help="omit for heuristic baseline")
     ap.add_argument("--episodes", type=int, default=100)
+    ap.add_argument("--split", choices=["val", "heldout"], default="heldout", help="tune on val, report heldout")
     args = ap.parse_args()
     m = None
     if args.model:
         from sb3_contrib import MaskablePPO
 
         m = MaskablePPO.load(args.model)
-    print(json.dumps(evaluate(m, args.episodes), indent=2))
+    seeds = VAL_SEEDS if args.split == "val" else HELDOUT_SEEDS
+    print(json.dumps(evaluate(m, args.episodes, seed_range=seeds), indent=2))

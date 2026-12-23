@@ -1,5 +1,5 @@
 // TS twin of training/climb/sim.py. Keep them identical; ClimbSim.test.ts enforces it
-// against shared/fixtures/parity_v1.json. Constants come from shared/sim_spec.json.
+// against shared/fixtures/parity_v2.json. Constants come from shared/sim_spec.json.
 import spec from '../../../shared/sim_spec.json';
 
 export const LIMBS = spec.limbs;

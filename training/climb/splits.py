@@ -1,8 +1,10 @@
-"""Train / held-out splits. Held-out boulders are NEVER used for training or tuning.
-The success rate on HELDOUT_SEEDS (or held-out scanned rocks) is the headline number."""
+"""Train / val / held-out splits. Held-out boulders are NEVER used for training or tuning.
+Tune against VAL_SEEDS (never trained on); the success rate on HELDOUT_SEEDS (or held-out
+scanned rocks) is the headline number."""
 import hashlib
 
 TRAIN_SEEDS = (0, 100_000)
+VAL_SEEDS = (500_000, 500_200)
 HELDOUT_SEEDS = (1_000_000, 1_000_200)
 
 

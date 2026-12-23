@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import fixture from '../../../shared/fixtures/parity_v1.json';
+import fixture from '../../../shared/fixtures/parity_v2.json';
 import { ClimbSim, type Hold } from './ClimbSim';
 
 // Fails if the TS sim drifts from training/climb/sim.py. Regenerate the fixture with
