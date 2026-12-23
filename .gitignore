@@ -12,3 +12,4 @@ assets/rocks/raw/
 assets/rocks/baked/
 .env
 .DS_Store
+.claude/worktrees/
