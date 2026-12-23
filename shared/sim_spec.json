@@ -14,7 +14,7 @@
   "reach": 0.25,
   "body_offset": 0.09,
   "max_steps": 200,
-  "fall_base": 0.04,
+  "fall_base": 0.016,
   "fall_unstable": 0.1,
   "height_reward": 2.0,
   "invalid_penalty": -0.05,
