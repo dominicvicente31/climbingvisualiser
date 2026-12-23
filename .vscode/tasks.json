@@ -1,0 +1,10 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "web: dev", "type": "shell", "command": "npm run dev", "options": { "cwd": "${workspaceFolder}/web" }, "isBackground": true, "problemMatcher": [] },
+    { "label": "web: test", "type": "shell", "command": "npm test", "options": { "cwd": "${workspaceFolder}/web" }, "problemMatcher": [] },
+    { "label": "train: pytest", "type": "shell", "command": "pytest", "options": { "cwd": "${workspaceFolder}/training" }, "problemMatcher": [] },
+    { "label": "train: baseline eval", "type": "shell", "command": "python -m climb.eval", "options": { "cwd": "${workspaceFolder}/training" }, "problemMatcher": [] },
+    { "label": "parity: regenerate fixture", "type": "shell", "command": "python scripts/make_parity_fixture.py", "options": { "cwd": "${workspaceFolder}/training" }, "problemMatcher": [] }
+  ]
+}

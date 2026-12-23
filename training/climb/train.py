@@ -1,0 +1,53 @@
+"""Train a MaskablePPO climber.
+
+    python -m climb.train --timesteps 500000 --out runs/v0
+Optionally mix in scanned rocks:   --rocks-dir ../assets/rocks/baked
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from sb3_contrib import MaskablePPO
+from sb3_contrib.common.wrappers import ActionMasker
+from stable_baselines3.common.env_util import make_vec_env
+
+from .dataset import load_split, picker
+from .env import ClimbEnv
+from .eval import evaluate
+from .splits import HELDOUT_SEEDS, TRAIN_SEEDS
+
+
+def make_env(boulder_fn=None):
+    env = ClimbEnv(seed_range=TRAIN_SEEDS, boulder_fn=boulder_fn)
+    return ActionMasker(env, lambda e: e.unwrapped.action_masks())
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--timesteps", type=int, default=200_000)
+    ap.add_argument("--n-envs", type=int, default=4)
+    ap.add_argument("--out", type=Path, default=Path("runs/v0"))
+    ap.add_argument("--rocks-dir", type=Path, default=None)
+    ap.add_argument("--seed", type=int, default=0)
+    args = ap.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+
+    boulder_fn, eval_fn = None, None
+    if args.rocks_dir:
+        train, held = load_split(args.rocks_dir)
+        print(f"scanned rocks: {len(train)} train / {len(held)} held-out")
+        boulder_fn, eval_fn = picker(train), (picker(held) if held else None)
+
+    venv = make_vec_env(lambda: make_env(boulder_fn), n_envs=args.n_envs, seed=args.seed)
+    model = MaskablePPO("MlpPolicy", venv, verbose=1, seed=args.seed, tensorboard_log=str(args.out / "tb"))
+    model.learn(total_timesteps=args.timesteps)
+    model.save(args.out / "model")
+
+    stats = evaluate(model, n_episodes=200, seed_range=HELDOUT_SEEDS, boulder_fn=eval_fn)
+    print("HELD-OUT:", stats)
+    (args.out / "heldout.json").write_text(__import__("json").dumps(stats, indent=2))
+
+
+if __name__ == "__main__":
+    main()

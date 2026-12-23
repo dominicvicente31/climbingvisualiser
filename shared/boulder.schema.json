@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Boulder",
+  "description": "A climbable boulder as the simulator sees it: a set of holds. Mesh data is optional and only used for rendering.",
+  "type": "object",
+  "required": ["seed", "holds"],
+  "properties": {
+    "seed": { "type": "integer" },
+    "source": { "type": "string", "description": "procedural | mesh:<manifest id>" },
+    "holds": {
+      "type": "array",
+      "minItems": 12,
+      "items": {
+        "type": "object",
+        "required": ["position", "normal", "quality"],
+        "properties": {
+          "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "normal": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "quality": { "type": "number", "minimum": 0, "maximum": 1 }
+        }
+      }
+    },
+    "mesh": {
+      "type": "object",
+      "properties": {
+        "vertices": { "type": "array", "items": { "type": "number" } },
+        "indices": { "type": "array", "items": { "type": "integer" } }
+      }
+    }
+  }
+}
