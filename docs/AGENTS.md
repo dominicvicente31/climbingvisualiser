@@ -46,5 +46,5 @@ Worth adding later:
 ```
 Python training ──(ONNX file + meta.json)──▶ web/public/models/climber.onnx ──▶ browser (onnxruntime-web)
 Python baker    ──(boulder JSON)──────────▶ web/public/boulders/*.json      ──▶ ClimbSim
-shared/sim_spec.json ──▶ both sims        shared/fixtures/parity_v2.json ──▶ both test suites
+shared/sim_spec.json ──▶ both sims        shared/fixtures/parity_v3.json ──▶ both test suites
 ```

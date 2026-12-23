@@ -185,11 +185,11 @@ export class BoulderScene {
 
   /** Push the sim's current pose to the rig. */
   syncClimber(sim: ClimbSim, snap = false): void {
-    const com = sim.com();
+    const frame = sim.bodyFrame();
     const limbs = sim.attached.map((i) => sim.holds[i].position as Vec3);
     const normals = sim.attached.map((i) => sim.holds[i].normal as Vec3);
     if (snap) this.rig.snap();
-    this.rig.setPose(com, limbs, normals);
+    this.rig.setPose(frame, limbs);
     if (this.frameNext) this.frameClimber(normals);
   }
 

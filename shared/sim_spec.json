@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "_comment": "Single source of truth for the climbing simulation. Read by training/climb/sim.py AND web/src/sim/ClimbSim.ts. Change a value here and both sides change. v2 = Option A rescale (climber H ~0.45, boulder ~3H): reach/body_offset/topout_margin x0.357, hold generator constants moved here. Bump 'version' when obs/action layout changes (old ONNX models become invalid).",
+  "version": 3,
+  "_comment": "Single source of truth for the climbing simulation. Read by training/climb/sim.py AND web/src/sim/ClimbSim.ts AND web/src/climber/Skeleton.ts. Change a value here and all change. v2 = Option A rescale (climber H ~0.45, boulder ~3H): reach/body_offset/topout_margin x0.357, hold generator constants moved here. v3 = feasible moves: the body (fixed-length limbs, bend limits, torso frame) is defined in 'body'; a move is valid only if the resulting pose is reachable by every limb and does not cross arms/legs; valid_mask is per limb; 'stuck' terminal event. Bump 'version' when obs/action layout or move semantics change (old ONNX models become invalid).",
   "limb_names": [
     "LH",
     "RH",
@@ -24,5 +24,27 @@
   "hold_min_sep": 0.08,
   "hold_min_sep_floor": 0.01,
   "default_n_holds": 470,
-  "mesh_n_holds": 630
+  "mesh_n_holds": 630,
+  "feas_eps": 1e-9,
+  "cross_tol": 0,
+  "body": {
+    "_comment": "All lengths are fractions of figure height H = reach * h_per_reach, except bend degrees. bend_*_deg: 0 = limb straight, 180 = fully folded (angle between upper and lower bone directions). Max root-to-hold distance = sqrt(a^2+b^2+2ab cos(bend_min)); min = same with bend_max.",
+    "h_per_reach": 1.8181818181818181,
+    "head_radius": 0.07,
+    "neck_to_head": 0.13,
+    "torso_radius": 0.09,
+    "shoulder_up": 0.15,
+    "shoulder_half": 0.115,
+    "hip_down": 0.15,
+    "hip_half": 0.075,
+    "upper_arm": 0.2,
+    "forearm": 0.2,
+    "thigh": 0.24,
+    "shin": 0.24,
+    "arm_radius": 0.025,
+    "leg_radius": 0.035,
+    "bend_min_deg": 10,
+    "bend_max_deg": 170,
+    "horizontal_blend": 0.3
+  }
 }
