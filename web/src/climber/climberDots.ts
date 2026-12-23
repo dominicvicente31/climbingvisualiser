@@ -89,13 +89,13 @@ export function poseClimberDots(sk: Skeleton, dots: ClimberDots, out: Float32Arr
     const a = sk.joint(B.from), b = sk.joint(B.to);
     let ax: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     const l = Math.hypot(ax[0], ax[1], ax[2]);
-    ax = [ax[0] / l, ax[1] / l, ax[2] / l];
+    ax = l > 1e-12 ? [ax[0] / l, ax[1] / l, ax[2] / l] : [...sk.up]; // before the first pose all joints coincide
     let ref = sk.right;
     if (Math.abs(ref[0] * ax[0] + ref[1] * ax[1] + ref[2] * ax[2]) > 0.95) ref = sk.fwd;
     const d = ref[0] * ax[0] + ref[1] * ax[1] + ref[2] * ax[2];
     let e1: V3 = [ref[0] - d * ax[0], ref[1] - d * ax[1], ref[2] - d * ax[2]];
     const l1 = Math.hypot(e1[0], e1[1], e1[2]);
-    e1 = [e1[0] / l1, e1[1] / l1, e1[2] / l1];
+    e1 = l1 > 1e-12 ? [e1[0] / l1, e1[1] / l1, e1[2] / l1] : [...sk.fwd];
     const e2: V3 = [ax[1] * e1[2] - ax[2] * e1[1], ax[2] * e1[0] - ax[0] * e1[2], ax[0] * e1[1] - ax[1] * e1[0]];
     return { a, b, ax, e1, e2 };
   });

@@ -80,7 +80,7 @@ export interface DotBudget {
 /**
  * Dot counts for a container width and hold count. Never exceeds min(maxPoints, 25,000):
  * climber first (fixed), then ground, then rock are scaled down if overrides ask for too much;
- * hold marks get whatever remains, floor(remaining / holds), and are dropped entirely when that
+ * hold marks get what the wide layout leaves, floor(remaining / holds), and are dropped entirely when that
  * falls below holdDotsMin (e.g. ~470 holds leave 1,200 / 470 = 2 each; more holds -> none).
  */
 export function dotBudget(widthPx: number, holdCount: number, style: DotStyle = DOT_STYLE): DotBudget {
@@ -89,7 +89,9 @@ export function dotBudget(widthPx: number, holdCount: number, style: DotStyle = 
   const ground = Math.min(style.groundCount, cap - climber);
   const wanted = widthPx < style.narrowWidthPx ? style.rockCountNarrow : style.rockCount;
   const rock = Math.max(0, Math.min(wanted, cap - climber - ground));
-  const remaining = cap - climber - ground - rock;
+  // hold marks are sized from the wide-layout remainder so narrow screens don't get *more* of them
+  const wideRock = Math.max(0, Math.min(style.rockCount, cap - climber - ground));
+  const remaining = cap - climber - ground - Math.max(rock, wideRock);
   let holdsEach = holdCount > 0 ? Math.min(style.holdDotsMax, Math.floor(remaining / holdCount)) : 0;
   if (holdsEach < style.holdDotsMin) holdsEach = 0;
   const holdTotal = holdsEach * holdCount;

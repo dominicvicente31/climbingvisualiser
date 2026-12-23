@@ -68,6 +68,7 @@ describe('point budget', () => {
     expect(dotBudget(500, 470).rock).toBe(8_000);
     expect(dotBudget(1200, 470).holdsEach).toBe(2); // 1,200 left / 470 holds
     expect(dotBudget(1200, 60).holdsEach).toBe(20); // capped at holdDotsMax
+    expect(dotBudget(500, 470).holdsEach).toBe(2); // narrow screens don't get more hold dots
   });
 
   it('the dot arrays actually built for a real boulder sum to <= 25,000', () => {

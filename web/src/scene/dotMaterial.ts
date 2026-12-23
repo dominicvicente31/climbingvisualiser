@@ -40,7 +40,7 @@ export function makePoints(positions: Float32Array, material: THREE.Material, dy
   const attr = new THREE.BufferAttribute(positions, 3);
   if (dynamic) attr.setUsage(THREE.DynamicDrawUsage);
   geo.setAttribute('position', attr);
-  geo.computeBoundingSphere();
+  if (!dynamic) geo.computeBoundingSphere();
   const pts = new THREE.Points(geo, material);
   if (dynamic) pts.frustumCulled = false;
   return pts;

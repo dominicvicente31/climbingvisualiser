@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ClimberRig, type ClimberStyle } from '../climber/ClimberRig';
+import { J } from '../climber/Skeleton';
 import type { GeneratedBoulder } from '../boulder/generator';
 import type { ClimbSim, Vec3 } from '../sim/ClimbSim';
 import { createDotMaterial, makePoints, type ViewportUniform } from './dotMaterial';
@@ -41,6 +42,12 @@ export class BoulderScene {
   private boulder?: GeneratedBoulder;
   private budget?: DotBudget;
 
+  // camera follow: orbit target pans toward the climber; new boulders frame the climber's side
+  private center = new THREE.Vector3(0, 0.6, 0);
+  private frameNext = true;
+  private reducedMotion: boolean;
+  private tmpV = new THREE.Vector3();
+
   private raf = 0;
   private last = performance.now();
   private ro: ResizeObserver;
@@ -48,8 +55,9 @@ export class BoulderScene {
   constructor(private container: HTMLElement, opts: BoulderSceneOptions = {}) {
     this.dotStyle = resolveDotStyle(opts.dots);
     this.style = opts.style ?? 'dots';
+    this.reducedMotion = !!opts.reducedMotion;
     this.scene.background = new THREE.Color(this.dotStyle.background);
-    this.camera.position.set(2.4, 1.5, 2.6);
+    this.camera.position.set(1.2, 1.5, 3.0);
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     container.appendChild(this.renderer.domElement);
     this.renderer.domElement.style.display = 'block';
@@ -132,7 +140,9 @@ export class BoulderScene {
     this.solidGroup.add(m);
 
     const bb = b.geometry.boundingBox ?? (b.geometry.computeBoundingBox(), b.geometry.boundingBox!);
-    this.controls.target.set((bb.min.x + bb.max.x) / 2, (bb.max.y - bb.min.y) * 0.45, (bb.min.z + bb.max.z) / 2);
+    this.center.set((bb.min.x + bb.max.x) / 2, (bb.max.y - bb.min.y) * 0.45, (bb.min.z + bb.max.z) / 2);
+    this.controls.target.copy(this.center);
+    this.frameNext = true;
     this.buildDots();
   }
 
@@ -180,6 +190,30 @@ export class BoulderScene {
     const normals = sim.attached.map((i) => sim.holds[i].normal as Vec3);
     if (snap) this.rig.snap();
     this.rig.setPose(com, limbs, normals);
+    if (this.frameNext) this.frameClimber(normals);
+  }
+
+  /** Point the camera at the climber's side of the rock (three-quarter view, slightly above). */
+  private frameClimber(normals: Vec3[]): void {
+    this.frameNext = false;
+    let nx = 0, nz = 0;
+    for (const n of normals) {
+      nx += n[0];
+      nz += n[2];
+    }
+    const l = Math.hypot(nx, nz);
+    const yaw = (l > 1e-6 ? Math.atan2(nx, nz) : 0) + 0.45;
+    const target = this.followTarget(this.tmpV);
+    this.controls.target.copy(target);
+    const dist = 2.5 * Math.max(1, 0.9 / this.camera.aspect); // portrait containers need more room
+    this.camera.position.set(target.x + dist * Math.sin(yaw), target.y + 0.36 * dist, target.z + dist * Math.cos(yaw));
+    this.controls.update();
+  }
+
+  /** Halfway between the boulder center and the climber's torso. */
+  private followTarget(out: THREE.Vector3): THREE.Vector3 {
+    const sk = this.rig.skeleton;
+    return out.fromArray(sk.joints, J.COM * 3).lerp(this.center, 0.5);
   }
 
   /** Rigid fall animation from the current pose. */
@@ -203,6 +237,12 @@ export class BoulderScene {
     const dt = Math.min((now - this.last) / 1000, 0.1);
     this.last = now;
     this.rig.update(dt);
+    // pan (move target and camera together) so the user's orbit angle is kept
+    const desired = this.followTarget(this.tmpV);
+    const k = this.reducedMotion ? 1 : 1 - Math.exp(-1.5 * dt);
+    const delta = desired.sub(this.controls.target).multiplyScalar(k);
+    this.controls.target.add(delta);
+    this.camera.position.add(delta);
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
     this.raf = requestAnimationFrame(this.tick);
