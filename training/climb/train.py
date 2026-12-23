@@ -15,7 +15,7 @@ from stable_baselines3.common.env_util import make_vec_env
 from .dataset import load_split, picker
 from .env import ClimbEnv
 from .eval import evaluate
-from .splits import HELDOUT_SEEDS, TRAIN_SEEDS
+from .splits import HELDOUT_SEEDS, TRAIN_SEEDS, VAL_SEEDS
 
 
 def make_env(boulder_fn=None):
@@ -43,6 +43,10 @@ def main() -> None:
     model = MaskablePPO("MlpPolicy", venv, verbose=1, seed=args.seed, tensorboard_log=str(args.out / "tb"))
     model.learn(total_timesteps=args.timesteps)
     model.save(args.out / "model")
+
+    val = evaluate(model, n_episodes=200, seed_range=VAL_SEEDS)
+    print("VAL:", val)
+    (args.out / "val.json").write_text(__import__("json").dumps(val, indent=2))
 
     stats = evaluate(model, n_episodes=200, seed_range=HELDOUT_SEEDS, boulder_fn=eval_fn)
     print("HELD-OUT:", stats)
