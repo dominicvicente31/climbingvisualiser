@@ -11,6 +11,7 @@ from pathlib import Path
 from sb3_contrib import MaskablePPO
 from sb3_contrib.common.wrappers import ActionMasker
 from stable_baselines3.common.env_util import make_vec_env
+from stable_baselines3.common.vec_env import SubprocVecEnv
 
 from .dataset import load_split, picker
 from .env import ClimbEnv
@@ -30,6 +31,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path("runs/v0"))
     ap.add_argument("--rocks-dir", type=Path, default=None)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--vec", choices=["dummy", "subproc"], default="dummy")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -39,7 +41,8 @@ def main() -> None:
         print(f"scanned rocks: {len(train)} train / {len(held)} held-out")
         boulder_fn, eval_fn = picker(train), (picker(held) if held else None)
 
-    venv = make_vec_env(lambda: make_env(boulder_fn), n_envs=args.n_envs, seed=args.seed)
+    venv = make_vec_env(lambda: make_env(boulder_fn), n_envs=args.n_envs, seed=args.seed,
+                         vec_env_cls=SubprocVecEnv if args.vec == "subproc" else None)
     model = MaskablePPO("MlpPolicy", venv, verbose=1, seed=args.seed, tensorboard_log=str(args.out / "tb"))
     model.learn(total_timesteps=args.timesteps)
     model.save(args.out / "model")
