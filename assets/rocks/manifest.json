@@ -1,0 +1,4 @@
+{
+  "_comment": "One entry per mesh in raw/. Required: id, file, source_url, author, license, attribution_required.",
+  "rocks": []
+}
