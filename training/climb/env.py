@@ -8,7 +8,7 @@ import numpy as np
 from gymnasium import spaces
 
 from .boulder import Boulder, make_boulder
-from .sim import N_ACTIONS, OBS_DIM, ClimbSim
+from .sim import SPEC, N_ACTIONS, OBS_DIM, ClimbSim
 from .splits import TRAIN_SEEDS
 
 
@@ -19,7 +19,7 @@ class ClimbEnv(gym.Env):
         self,
         seed_range: tuple[int, int] = TRAIN_SEEDS,
         boulder_fn: Callable[[int], Boulder] | None = None,
-        n_holds: int = 60,
+        n_holds: int = SPEC["default_n_holds"],
     ):
         super().__init__()
         self.seed_range = seed_range
