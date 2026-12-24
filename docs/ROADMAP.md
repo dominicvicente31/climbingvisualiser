@@ -16,14 +16,14 @@ Each phase ends with something demoable.
 - [x] Train and evaluate on the exact boulders the demo shows (`--boulders web`)
 
 ## Phase 2: real rocks (≈1-2 weeks)
-- [ ] Collect 30+ licensed meshes (`rock-curator`), fill `manifest.json`
+- [ ] Collect 30+ licensed meshes (`rock-curator`), fill `manifest.json` (47 candidates proposed in `assets/rocks/CANDIDATES.md`, awaiting approval)
 - [ ] Replace v0 hold sampling with curvature-based hold detection
 - [ ] Retrain on scanned + procedural; evaluate on held-out scanned rocks
 - [ ] Render the real mesh in the viewer instead of the procedural one
 
 ## Phase 3: polish for the website
-- [ ] Limb reach arcs (fall animation, camera follow and the dyno arc are done)
-- [ ] Difficulty slider, "watch it fail then succeed" replay
+- [x] Limb reach arcs (rings on reachable holds before each move), fall animation, camera follow, dyno arc
+- [x] Difficulty setting (Easy / Normal / Hard; the model was trained on Normal), "Compare" replay: heuristic then trained climber on the same boulder and dice
 - [ ] Mobile performance (panel collapses on phones; reduced motion and lazy-loaded wasm are done)
 - [ ] Host model on Hugging Face; link from portfolio; write a short project page with the held-out results
 
