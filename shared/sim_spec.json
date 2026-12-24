@@ -1,6 +1,6 @@
 {
-  "version": 3,
-  "_comment": "Single source of truth for the climbing simulation. Read by training/climb/sim.py AND web/src/sim/ClimbSim.ts AND web/src/climber/Skeleton.ts. Change a value here and all change. v2 = Option A rescale (climber H ~0.45, boulder ~3H): reach/body_offset/topout_margin x0.357, hold generator constants moved here. v3 = feasible moves: the body (fixed-length limbs, bend limits, torso frame) is defined in 'body'; a move is valid only if the resulting pose is reachable by every limb and does not cross arms/legs; valid_mask is per limb; 'stuck' terminal event. Bump 'version' when obs/action layout or move semantics change (old ONNX models become invalid).",
+  "version": 4,
+  "_comment": "Single source of truth for the climbing simulation. Read by training/climb/sim.py AND web/src/sim/ClimbSim.ts AND web/src/climber/Skeleton.ts. Change a value here and all change. v2 = Option A rescale (climber H ~0.45, boulder ~3H): reach/body_offset/topout_margin x0.357, hold generator constants moved here. v3 = feasible moves: the body (fixed-length limbs, bend limits, torso frame) is defined in 'body'; a move is valid only if the resulting pose is reachable by every limb and does not cross arms/legs; valid_mask is per limb; 'stuck' terminal event. v4 = valid_mask also excludes moves back to a pose already visited this episode, unless every feasible move is a revisit (stops memoryless ping-pong). Bump 'version' when obs/action layout or move semantics change (old ONNX models become invalid).",
   "limb_names": [
     "LH",
     "RH",

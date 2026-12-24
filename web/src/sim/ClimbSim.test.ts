@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import fixture from '../../../shared/fixtures/parity_v3.json';
+import fixture from '../../../shared/fixtures/parity_v4.json';
 import spec from '../../../shared/sim_spec.json';
 import { DEFAULT_PARAMS, generateBoulder } from '../boulder/generator';
 import { ClimbSim, InfeasibleStartError, K, LIMBS, LIMB_MAX, LIMB_MIN, N_ACTIONS, type Hold } from './ClimbSim';
@@ -17,7 +17,7 @@ describe('Python <-> TypeScript sim parity', () => {
   };
 
   it('fixture was generated from this spec version', () => {
-    expect(spec.version).toBe(3);
+    expect(spec.version).toBe(4);
     expect(fixture.masks.length).toBe(fixture.actions.length + 1);
   });
 
