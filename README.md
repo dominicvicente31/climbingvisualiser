@@ -13,9 +13,9 @@ exactly on a hold.
 | Area | State |
 | --- | --- |
 | Viewer | Dot and solid views, fixed-length skeleton with two-bone IK, rigid falls, camera follow, `mountBoulderClimber()` embed API |
-| Simulation | Spec v4: only moves the fixed body can make (reach from shoulders and hips, no crossed limbs), dead ends end the climb, Python and TypeScript twins checked against a shared fixture |
-| Training | MaskablePPO matches the greedy heuristic but does not beat it yet (78.9% vs 77.7% top-out on held-out boulders, inside the noise), so no model ships and the viewer runs the heuristic |
-| Next | Spec v5 (in progress): steeper falls on poor holds, an energy budget, and dynos (jumps) so that planning beats greedy play |
+| Simulation | Spec v5: only moves the fixed body can make, steep falls on poor holds, energy and fatigue from move difficulty, dynos, feet kept below the hips; Python and TypeScript twins checked against a shared fixture |
+| Training | A MaskablePPO climber beats the greedy heuristic on held-out demo boulders: 74.5% vs 62.0% top-out over 1,000 climbs each. The viewer shows the trained policy when `climber.onnx` is present |
+| Next | Host the model file, limb reach arcs, a difficulty slider, real rock scans (Phase 2) |
 
 Phase-by-phase plan: [docs/ROADMAP.md](docs/ROADMAP.md). Training runs and results: [training/EXPERIMENTS.md](training/EXPERIMENTS.md).
 
