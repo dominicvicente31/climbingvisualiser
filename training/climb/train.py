@@ -35,6 +35,10 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--vec", choices=["dummy", "subproc"], default="dummy")
     ap.add_argument("--torch-threads", type=int, default=1)
+    ap.add_argument("--resume", type=Path, default=None, help="model.zip to keep training for --timesteps more")
+    ap.add_argument("--val-episodes", type=int, default=1000)
+    ap.add_argument("--heldout", action="store_true",
+                    help="also evaluate held-out; only for the final, already-selected model")
     args = ap.parse_args()
     torch.set_num_threads(args.torch_threads)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -47,14 +51,19 @@ def main() -> None:
 
     venv = make_vec_env(lambda: make_env(boulder_fn), n_envs=args.n_envs, seed=args.seed,
                          vec_env_cls=SubprocVecEnv if args.vec == "subproc" else None)
-    model = MaskablePPO("MlpPolicy", venv, verbose=1, seed=args.seed, tensorboard_log=str(args.out / "tb"))
-    model.learn(total_timesteps=args.timesteps)
+    if args.resume:
+        model = MaskablePPO.load(args.resume, env=venv, device="cpu", tensorboard_log=str(args.out / "tb"))
+    else:
+        model = MaskablePPO("MlpPolicy", venv, verbose=1, seed=args.seed, tensorboard_log=str(args.out / "tb"))
+    model.learn(total_timesteps=args.timesteps, reset_num_timesteps=args.resume is None)
     model.save(args.out / "model")
 
-    val = evaluate(model, n_episodes=200, seed_range=VAL_SEEDS)
+    val = evaluate(model, n_episodes=args.val_episodes, seed_range=VAL_SEEDS)
     print("VAL:", val)
     (args.out / "val.json").write_text(__import__("json").dumps(val, indent=2))
 
+    if not args.heldout:  # selection happens on val; held-out is looked at once, for the chosen model
+        return
     stats = evaluate(model, n_episodes=200, seed_range=HELDOUT_SEEDS, boulder_fn=eval_fn)
     print("HELD-OUT:", stats)
     (args.out / "heldout.json").write_text(__import__("json").dumps(stats, indent=2))
