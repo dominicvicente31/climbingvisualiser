@@ -38,4 +38,49 @@ Fastest: `--vec subproc --n-envs 12 --torch-threads 1` (~680 fps, ~25 min per 1M
 Earlier run with torch's default thread count (16) plus 12 workers oversubscribed the CPU and ran at ~12 fps.
 `train.py` now defaults `--torch-threads 1`.
 
-Eval note: `train.py` evaluates 200 val + 200 held-out episodes at the end; this takes minutes.
+Eval note: `train.py` now evaluates 1,000 val episodes at the end and held-out only with `--heldout`.
+
+## Spec v3/v4: feasible moves (fall_base 0.016)
+
+fall_base re-swept on VAL with the v3 heuristic (falls-off ceiling now 96%). 0.016 gives heuristic val
+0.755 (200 eps), close to v1's 0.77, so per-climb difficulty matches v1. Value-only change.
+
+| run | spec | change | val success | mean steps to top | wall time |
+|-----|------|--------|-------------|-------------------|-----------|
+| heuristic | v3/v4 | baseline | 0.789 (1,000 eps) | 34.0 | n/a |
+| v3-base | v3 | defaults, 1M steps, 8 dummy envs | 0.315 (200 eps) | 26.9 | ~100 min (36 min lost to laptop standby) |
+| v3-base, sampled | v3 | same model, deterministic=False | 0.700 (200 eps) | n/a | n/a |
+| v4-base | v4 | revisit moves masked, 1M steps, 8 subproc envs | **0.789** (1,000 eps) | 32.4 | ~35 min |
+| v4-3m | v4 | v4-base + 2M steps (`--resume`) | 0.787 (1,000 eps) | 32.7 | ~75 min |
+
+Why v4: deterministic v3-base revisited poses 11,800 times over 200 val climbs (44 truncated). The heuristic
+already skipped revisits internally; v4 puts that rule in valid_mask so the memoryless policy gets it too.
+The heuristic's choices are unchanged by v4.
+
+Selected (VAL): v4-base (ties v4-3m at a third of the training). Held-out, 1,000 episodes, reported once:
+
+| policy | held-out success | mean steps to top |
+|--------|------------------|-------------------|
+| heuristic | 0.777 | 35.1 |
+| v4-base | 0.789 | 32.4 |
+
++1.2 points is inside the noise (SE of the difference ~1.8 points): the model matches the heuristic, it does
+not clearly beat it, so it was not exported. Side-effect held-out prints from the old train.py (v3-base 0.40,
+v4-base 0.755 at 200 eps) were not used for any choice.
+
+Why it plateaus (VAL, 1,000 climbs, deterministic):
+
+| | heuristic | v4-3m |
+|---|---|---|
+| topout | 789 | 787 |
+| fall | 191 | 209 |
+| stuck + truncated | 20 | 4 |
+| moves per climb | 35.2 | 31.2 |
+| mean quality of attached holds | 0.680 | 0.607 |
+
+The model climbs faster on worse holds; the extra falls cancel the saved moves. At fall_base 0.016 a hold's
+quality barely changes the per-move fall chance, so greedy is near-optimal and there is little to learn.
+A task where planning pays (quality mattering more, or dead ends greedy walks into) is needed to show a gap.
+
+Laptop note: Windows Modern Standby on battery paused both early runs (14:56 and 16:23-16:59). Train plugged in
+with standby blocked (SetThreadExecutionState), then subproc envs are safe and ~2.5x faster.
