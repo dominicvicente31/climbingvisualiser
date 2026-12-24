@@ -1,4 +1,4 @@
-"""Write shared/fixtures/parity_v3.json: a boulder, an action sequence, and the masks/observations/
+"""Write shared/fixtures/parity_v4.json: a boulder, an action sequence, and the masks/observations/
 rewards/events Python produced. web/src/sim/ClimbSim.test.ts replays it and must match.
 masks[t] is the per-limb valid mask BEFORE action t (masks has one more entry: the final state),
 so feasibility parity (reach + body pose + no crossing) is checked at every step.
@@ -11,7 +11,7 @@ from pathlib import Path
 from climb.boulder import make_boulder
 from climb.sim import SPEC, ClimbSim, InfeasibleStart
 
-OUT = Path(__file__).resolve().parents[2] / "shared" / "fixtures" / "parity_v3.json"
+OUT = Path(__file__).resolve().parents[2] / "shared" / "fixtures" / "parity_v4.json"
 INVALID_AT = 4  # at this step feed an action that is masked out, to check the 'invalid' path
 
 

@@ -203,8 +203,20 @@ class ClimbSim:
 
     def valid_mask(self) -> np.ndarray:
         """Per-limb: action = limb * K + slot is valid iff the slot hold is within REACH of the
-        current COM and the pose after the move is feasible (see module docstring)."""
-        return self._mask(self.attached).copy()
+        current COM and the pose after the move is feasible (see module docstring).
+        Moves back to a pose already visited this episode are masked out unless every feasible
+        move is a revisit, so neither the policy (which has no memory) nor the heuristic can
+        ping-pong between two poses. step() still accepts any feasible move."""
+        mask = self._mask(self.attached).copy()
+        cand = self.candidates(self.com())
+        fresh = mask.copy()
+        for a in np.flatnonzero(mask):
+            limb, slot = divmod(int(a), K)
+            nxt = list(self.attached)
+            nxt[limb] = cand[slot]
+            if tuple(nxt) in self.visited:
+                fresh[a] = False
+        return fresh if fresh.any() else mask
 
     def observation(self) -> np.ndarray:
         com = self.com()
@@ -250,25 +262,18 @@ class ClimbSim:
 
     # ---- reference policy (baseline + web fallback) --------------------------
     def heuristic_action(self) -> int:
-        """Greedy over valid moves. Only call while valid_mask().any() (stuck ends the episode)."""
+        """Greedy over valid_mask() (which already excludes revisits when it can).
+        Only call while valid_mask().any() (stuck ends the episode)."""
         com = self.com()
         cand = self.candidates(com)
-        mask = self._mask(self.attached)
+        mask = self.valid_mask()
         best, best_a = -np.inf, 0
-        for skip_visited in (True, False):
-            for l in range(LIMBS):
-                cur_y = self.pos[self.attached[l], 1]
-                for s, c in enumerate(cand):
-                    if not mask[l * K + s]:
-                        continue
-                    if skip_visited:
-                        nxt = list(self.attached)
-                        nxt[l] = c
-                        if tuple(nxt) in self.visited:
-                            continue
-                    score = (self.pos[c, 1] - cur_y) + 0.3 * self.q[c]
-                    if score > best + 1e-9:
-                        best, best_a = score, l * K + s
-            if best > -np.inf:
-                break
+        for l in range(LIMBS):
+            cur_y = self.pos[self.attached[l], 1]
+            for s, c in enumerate(cand):
+                if not mask[l * K + s]:
+                    continue
+                score = (self.pos[c, 1] - cur_y) + 0.3 * self.q[c]
+                if score > best + 1e-9:
+                    best, best_a = score, l * K + s
         return best_a

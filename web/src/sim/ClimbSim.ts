@@ -1,5 +1,5 @@
 // TS twin of training/climb/sim.py. Keep them identical; ClimbSim.test.ts enforces it
-// against shared/fixtures/parity_v3.json. Constants come from shared/sim_spec.json.
+// against shared/fixtures/parity_v4.json. Constants come from shared/sim_spec.json.
 //
 // Spec v3 = feasible moves. The body (spec.body) has fixed-length limbs and bend limits.
 // bodyFrame() is the ONE definition of the torso pose (COM, facing, up, right, shoulder/hip
@@ -205,9 +205,21 @@ export class ClimbSim {
     return mask;
   }
 
-  /** Per-limb: action = limb * K + slot is valid iff the slot hold is within REACH of the COM and the pose after the move is feasible. */
+  /**
+   * Per-limb: action = limb * K + slot is valid iff the slot hold is within REACH of the COM and the pose after the move is feasible.
+   * Moves back to a pose already visited this episode are masked out unless every feasible move is a revisit,
+   * so neither the policy (no memory) nor the heuristic can ping-pong. step() still accepts any feasible move.
+   */
   validMask(): boolean[] {
-    return this.maskFor(this.attached).slice();
+    const mask = this.maskFor(this.attached).slice();
+    const cand = this.candidates(this.com());
+    const fresh = mask.map((ok, a) => {
+      if (!ok) return false;
+      const nxt = [...this.attached];
+      nxt[Math.floor(a / K)] = cand[a % K];
+      return !this.visited.has(nxt.join(','));
+    });
+    return fresh.some(Boolean) ? fresh : mask;
   }
 
   observation(): Float32Array {
@@ -261,33 +273,25 @@ export class ClimbSim {
 
   /**
    * Greedy baseline over valid moves; also the fallback policy until a trained ONNX model exists.
-   * Prefers moves that lead to a pose not yet visited this episode (stops 2-move ping-pong).
+   * Greedy over validMask(), which already excludes revisits when it can.
    * Only call while validMask() has a true entry (stuck ends the episode).
    */
   heuristicAction(): number {
     const com = this.com();
     const cand = this.candidates(com);
-    const mask = this.maskFor(this.attached);
+    const mask = this.validMask();
     let best = -Infinity;
     let bestA = 0;
-    for (const skipVisited of [true, false]) {
-      for (let l = 0; l < LIMBS; l++) {
-        const curY = this.holds[this.attached[l]].position[1];
-        cand.forEach((c, s) => {
-          if (!mask[l * K + s]) return;
-          if (skipVisited) {
-            const nxt = [...this.attached];
-            nxt[l] = c;
-            if (this.visited.has(nxt.join(','))) return;
-          }
-          const score = this.holds[c].position[1] - curY + 0.3 * this.holds[c].quality;
-          if (score > best + 1e-9) {
-            best = score;
-            bestA = l * K + s;
-          }
-        });
-      }
-      if (best > -Infinity) break;
+    for (let l = 0; l < LIMBS; l++) {
+      const curY = this.holds[this.attached[l]].position[1];
+      cand.forEach((c, s) => {
+        if (!mask[l * K + s]) return;
+        const score = this.holds[c].position[1] - curY + 0.3 * this.holds[c].quality;
+        if (score > best + 1e-9) {
+          best = score;
+          bestA = l * K + s;
+        }
+      });
     }
     return bestA;
   }

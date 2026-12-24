@@ -40,7 +40,7 @@ A website widget: a generated 3D boulder with a small climber that has learned t
 | Sim constants + obs/action layout (versioned) | `shared/sim_spec.json` | you | `sim.py`, `ClimbSim.ts` |
 | Boulder JSON | `shared/boulder.schema.json` | `boulder.py`, `bake_boulders.py`, `ingest_meshes.py` | `ClimbSim.ts`, `dataset.py` |
 | Policy file | `climber.onnx` (`obs[B,69] -> logits[B,32]`) + `climber.meta.json` | `export_onnx.py` | `policy.ts` |
-| Parity fixture | `shared/fixtures/parity_v3.json` | `make_parity_fixture.py` | `pytest`, `vitest` |
+| Parity fixture | `shared/fixtures/parity_v4.json` | `make_parity_fixture.py` | `pytest`, `vitest` |
 
 ## Embedding in your website
 
@@ -68,6 +68,8 @@ A move (limb, slot) is **valid** iff the candidate (one of the K nearest free ho
 The heuristic baseline keeps its scoring (height gain + 0.3 * quality) but only over valid moves, and it first skips moves that lead to a pose already visited this episode. Without that, the greedy rule ping-pongs one limb between two holds once the feasibility rule removes its upward options (heuristic top-out on 200 train seeds with falls off: 21% without it, 96% with it, K = 8). The visited set is sim state mirrored in both languages. The heuristic must not be called when no move is valid (the episode has already ended as `stuck`).
 
 Spec v3 changes move semantics (per-limb mask, `stuck`), so **v2 models are invalid**; `policy.ts` already rejects a model whose `spec_version` differs and falls back to the heuristic.
+
+Spec v4 moves that anti-revisit rule into `valid_mask` itself: a move back to a pose already visited this episode is masked unless every feasible move is a revisit. The heuristic is then plain greedy over the mask (same choices as before, val success unchanged at 0.755), and the trained policy, which has no memory, gets the same protection. The first v3 model (1M steps) showed why: deterministic play revisited poses 11,800 times over 200 val climbs and topped out 31.5%, versus 70.0% when sampling. `step()` still accepts any feasible move. **v3 models are invalid.**
 
 ## Rendering: dot mode and the climber figure
 
