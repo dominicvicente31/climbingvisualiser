@@ -180,6 +180,50 @@ const HOP_SPEEDUP = 2.5; // limbs and torso move this much faster during a dyno
 const FALL_TILT = 0.9; // rad, figure tips away from the rock
 const FALL_GRAVITY = 6; // world units / s^2
 
+/** Topout sequence timing (seconds): mantle over the lip, then stand on the summit. */
+export interface TopoutDurations {
+  mantle: number;
+  stand: number;
+}
+export const TOPOUT_DURATIONS: Readonly<TopoutDurations> = { mantle: 0.7, stand: 1.6 };
+/** Feet are planted this far either side of the summit point, in H. */
+export const TOPOUT_STANCE = 0.08;
+const STAND_LEG = 0.44; // hip-to-foot height when standing, in H (legs at ~92% of full extension)
+const CROUCH_LEG = 0.26; // hip-to-foot height at the end of the mantle, in H
+const MANTLE_LIFT = 0.06; // extra COM lift clearing the lip, in H
+const HAND_PRESS_IN = 0.1; // hands press this far from the summit toward the climber's side, in H
+const HAND_PRESS_HALF = 0.13; // ...and this far either side, in H
+const STEP_LIFT = 0.15; // foot lift while stepping up, in H
+const ARM_V_SIDE = 0.5; // arms-up V: sideways share of the arm direction (up = 1)
+const ARM_V_REACH = 0.7; // hand target distance from the shoulder, in H (beyond reach: arm goes straight)
+const BOUNCE = 0.035; // celebratory knee bounce depth, in H
+const BOUNCE_PERIOD = 0.5; // s per bounce
+
+export type TopoutPhase = 'mantle' | 'stand' | 'hold';
+interface TopoutState {
+  t: number;
+  d: TopoutDurations;
+  summit: V3;
+  start: PoseTarget;
+  /** horizontal facing at the start (toward the rock) and its right vector */
+  h0: V3;
+  r0: V3;
+  /** yaw (atan2(x, z)) at the start and the signed turn to the final facing */
+  yaw0: number;
+  turn: number;
+  crouch: V3;
+  stand: V3;
+  press: [V3, V3];
+  feet0: [V3, V3];
+}
+
+const smooth = (x: number) => {
+  const s = Math.min(1, Math.max(0, x));
+  return s * s * (3 - 2 * s);
+};
+const lerp3 = (a: V3, b: V3, s: number): V3 => [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s];
+const WORLD_UP: V3 = [0, 1, 0];
+
 export class Skeleton {
   readonly H: number;
   /** joint positions, JOINT_COUNT * 3, world units */
@@ -201,6 +245,8 @@ export class Skeleton {
   /** dyno in progress: the torso arcs up and off the wall while the limbs move faster */
   private hop?: { t: number; duration: number };
   private hopOffset: V3 = [0, 0, 0];
+  /** topout sequence in progress (mantle, stand, hold); the sim no longer drives the pose */
+  private topout?: TopoutState;
 
   constructor(opts: SkeletonOptions = {}) {
     this.H = opts.height ?? figureHeight();
@@ -228,6 +274,7 @@ export class Skeleton {
     this.fall = undefined;
     this.hop = undefined;
     this.hopOffset = [0, 0, 0];
+    this.topout = undefined;
   }
 
   /**
@@ -268,9 +315,62 @@ export class Skeleton {
     };
   }
 
-  /** Advance easing (or the fall) by dt seconds and recompute joints. */
+  /**
+   * Topout: mantle up and over the lip onto `summit` (COM arcs up, then in; hands press on the lip,
+   * then the feet step up), then stand upright on it facing `facing` (horizontal direction the chest
+   * should face) with the arms up in a V, and hold that pose until snap(). `instant` (reduced motion)
+   * jumps straight to the final standing pose. Every joint is still rebuilt by solve(), so no bone
+   * ever changes length. View-only: the sim has already ended the episode.
+   */
+  startTopout(summit: V3, facing: V3, durations: TopoutDurations = TOPOUT_DURATIONS, instant = false): void {
+    if (!this.cur) return;
+    this.fall = undefined;
+    this.hop = undefined;
+    this.hopOffset = [0, 0, 0];
+    const c = this.cur, H = this.H;
+    const start: PoseTarget = { com: [...c.com], fwd: [...c.fwd], up: [...c.up], eff: c.eff.map((e) => [...e] as V3) };
+    const h0 = norm([c.fwd[0], 0, c.fwd[2]], norm([-facing[0], 0, -facing[2]], [0, 0, -1]));
+    const f1 = norm([facing[0], 0, facing[2]], scale(h0, -1));
+    const r0 = cross(h0, WORLD_UP);
+    const yaw0 = Math.atan2(h0[0], h0[2]);
+    let turn = Math.atan2(f1[0], f1[2]) - yaw0;
+    while (turn > Math.PI) turn -= 2 * Math.PI;
+    while (turn < -Math.PI) turn += 2 * Math.PI;
+    // hands press on the lip: from the summit toward where the climber came from
+    const toClimber = norm([c.com[0] - summit[0], 0, c.com[2] - summit[2]], scale(h0, -1));
+    const lip = madd(summit, toClimber, HAND_PRESS_IN * H);
+    const stance = TOPOUT_STANCE * H;
+    this.topout = {
+      t: instant ? durations.mantle + durations.stand : 0,
+      d: { ...durations },
+      summit: [...summit],
+      start,
+      h0,
+      r0,
+      yaw0,
+      turn,
+      crouch: madd(summit, WORLD_UP, (CROUCH_LEG + FIGURE.hipDown) * H),
+      stand: madd(summit, WORLD_UP, (STAND_LEG + FIGURE.hipDown) * H),
+      press: [madd(lip, r0, -HAND_PRESS_HALF * H), madd(lip, r0, HAND_PRESS_HALF * H)],
+      feet0: [madd(summit, r0, -stance), madd(summit, r0, stance)],
+    };
+    this.poseTopout();
+  }
+
+  /** Current topout phase, or null when no topout is playing. */
+  get topoutPhase(): TopoutPhase | null {
+    const T = this.topout;
+    if (!T) return null;
+    return T.t < T.d.mantle ? 'mantle' : T.t < T.d.mantle + T.d.stand ? 'stand' : 'hold';
+  }
+
+  /** Advance easing (or the fall, or the topout) by dt seconds and recompute joints. */
   update(dt: number): void {
     if (!this.cur || !this.tgt) return;
+    if (this.topout) {
+      this.topout.t += dt;
+      return this.poseTopout();
+    }
     if (this.fall) return this.updateFall(dt);
     const c = this.cur, t = this.tgt;
     let speed = 1;
@@ -288,6 +388,62 @@ export class Skeleton {
     c.eff = c.eff.map((e, i) => approach(e, t.eff[i], k, this.maxLimbSpeed * speed * dt));
     c.up = norm(add(c.up, scale(sub(t.up, c.up), k)));
     c.fwd = norm(add(c.fwd, scale(sub(t.fwd, c.fwd), k)), t.fwd);
+    this.solve();
+  }
+
+  /** Write the topout pose for the current sequence time into `cur`, then solve. */
+  private poseTopout(): void {
+    const T = this.topout!, c = this.cur!, H = this.H, s0 = T.start;
+    const { mantle, stand } = T.d;
+    if (T.t < mantle) {
+      const s = T.t / mantle;
+      // up, then in: height eases out early, horizontal travel eases in late
+      const sy = 1 - (1 - s) ** 2, sh = smooth((s - 0.25) / 0.75);
+      c.com = [
+        s0.com[0] + (T.crouch[0] - s0.com[0]) * sh,
+        s0.com[1] + (T.crouch[1] - s0.com[1]) * sy + MANTLE_LIFT * H * Math.sin(Math.PI * s),
+        s0.com[2] + (T.crouch[2] - s0.com[2]) * sh,
+      ];
+      const k = smooth(s);
+      c.up = norm(lerp3(s0.up, WORLD_UP, k));
+      c.fwd = norm(lerp3(s0.fwd, T.h0, k), T.h0);
+      const step = (from: V3, to: V3, u: number, lift: number): V3 =>
+        madd(lerp3(from, to, u), WORLD_UP, lift * H * Math.sin(Math.PI * u));
+      const hu = smooth(s / 0.4);
+      c.eff = [
+        step(s0.eff[0], T.press[0], hu, 0.08),
+        step(s0.eff[1], T.press[1], hu, 0.08),
+        step(s0.eff[2], T.feet0[0], smooth((s - 0.45) / 0.35), STEP_LIFT),
+        step(s0.eff[3], T.feet0[1], smooth((s - 0.6) / 0.4), STEP_LIFT),
+      ];
+    } else {
+      const ts = Math.min(T.t - mantle, stand);
+      const rise = Math.min(0.45, 0.3 * stand);
+      const u = smooth(ts / rise);
+      // turn on the spot from facing the rock to facing out; the feet pivot with the body
+      const yaw = T.yaw0 + T.turn * u;
+      const f: V3 = [Math.sin(yaw), 0, Math.cos(yaw)];
+      const right = cross(f, WORLD_UP);
+      // a couple of small knee bounces after rising; whole bounces only, so the end pose is exact
+      const bounceWindow = Math.min(2, Math.floor(Math.max(0, stand - rise) / BOUNCE_PERIOD)) * BOUNCE_PERIOD;
+      const tb = ts - rise;
+      const bounce = tb > 0 && tb < bounceWindow ? BOUNCE * H * Math.sin((Math.PI * tb) / BOUNCE_PERIOD) ** 2 : 0;
+      c.com = madd(lerp3(T.crouch, T.stand, u), WORLD_UP, -bounce);
+      c.up = [...WORLD_UP];
+      c.fwd = f;
+      const stance = TOPOUT_STANCE * H;
+      const neck = madd(T.stand, WORLD_UP, FIGURE.comToNeck * H);
+      const vee = (side: -1 | 1): V3 => {
+        const shoulder = madd(neck, right, side * FIGURE.shoulderHalf * H);
+        return madd(shoulder, norm(madd(WORLD_UP, right, side * ARM_V_SIDE)), ARM_V_REACH * H);
+      };
+      c.eff = [
+        lerp3(T.press[0], vee(-1), u),
+        lerp3(T.press[1], vee(1), u),
+        madd(T.summit, right, -stance),
+        madd(T.summit, right, stance),
+      ];
+    }
     this.solve();
   }
 
