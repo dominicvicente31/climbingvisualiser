@@ -233,6 +233,11 @@ export class BoulderScene {
     return out.fromArray(sk.joints, J.COM * 3).lerp(this.center, 0.5);
   }
 
+  /** Dyno arc for the move just synced. */
+  hop(): void {
+    this.rig.hop();
+  }
+
   /** Rigid fall animation from the current pose. */
   fall(): void {
     this.rig.fall();

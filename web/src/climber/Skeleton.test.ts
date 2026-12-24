@@ -176,6 +176,27 @@ describe('figure build', () => {
     expect(sk.joint(J.L_KNEE)[2]).toBeGreaterThan(0);
   });
 
+  it('a dyno arcs the torso up and off the wall without changing any bone length', () => {
+    const n: Vec3 = [0, 0, 1];
+    const wall: Hold[] = ([[-0.12, 1.2, 0], [0.12, 1.2, 0], [-0.08, 0.8, 0], [0.08, 0.8, 0]] as Vec3[]).map((position) => ({ position, normal: n, quality: 1 }));
+    const sk = new Skeleton();
+    const frame = computeBodyFrame(wall, [0, 1, 2, 3]);
+    sk.setTarget(frame, wall.map((h) => h.position));
+    const rest = sk.joint(J.COM);
+    sk.startHop(0.4);
+    let peakUp = 0, peakOut = 0;
+    for (let f = 0; f < 30; f++) {
+      sk.update(1 / 60);
+      expectFixedBones(sk);
+      peakUp = Math.max(peakUp, sk.joint(J.COM)[1] - rest[1]);
+      peakOut = Math.max(peakOut, sk.joint(J.COM)[2] - rest[2]);
+    }
+    expect(sk.hopping).toBe(false);
+    expect(peakUp).toBeGreaterThan(0.15 * sk.H); // visibly airborne
+    expect(peakOut).toBeGreaterThan(0.03 * sk.H); // and off the wall
+    expect(vdist(sk.joint(J.COM), rest)).toBeLessThan(1e-9); // lands back on the pose
+  });
+
   it('elbows and knees never flip while a hand or foot sweeps across the wall', () => {
     const n: Vec3 = [0, 0, 1];
     const base: Vec3[] = [[-0.12, 1.2, 0], [0.12, 1.2, 0], [-0.08, 0.8, 0], [0.08, 0.8, 0]];

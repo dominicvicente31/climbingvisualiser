@@ -11,6 +11,8 @@ export { DOT_STYLE, type DotStyle } from './scene/dots';
 
 /** Length of the rigid fall animation before the climb resets (skipped under prefers-reduced-motion). */
 const FALL_MS = 1100;
+/** Sim events that end with the climber coming off the wall. */
+const FALL_EVENTS = new Set(['fall', 'stuck', 'dyno_fail', 'pumped']);
 
 export interface BoulderClimberOptions {
   /** URL of the exported ONNX policy. Omit/missing -> heuristic baseline. */
@@ -22,6 +24,8 @@ export interface BoulderClimberOptions {
   style?: ClimberStyle;
   /** Retune the dot look (colors, sizes, densities). Total points are always capped at 25,000. */
   dots?: Partial<DotStyle>;
+  /** Show the climber's energy bar (default true). */
+  showEnergy?: boolean;
 }
 
 export interface BoulderClimberHandle {
@@ -53,6 +57,26 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
 
   const setStatus = (s: string) => status && (status.textContent = s);
 
+  let energyFill: HTMLElement | undefined;
+  if (opts.showEnergy !== false) {
+    const bar = document.createElement('div');
+    bar.className = 'bc-energy';
+    bar.innerHTML = '<span>Energy</span><div class="bc-energy-track"><div class="bc-energy-fill"></div></div>';
+    container.appendChild(bar);
+    energyFill = bar.querySelector('.bc-energy-fill') as HTMLElement;
+  }
+  const showEnergy = () => {
+    if (!energyFill) return;
+    const e = Math.max(0, Math.min(1, sim.energy));
+    energyFill.style.width = `${(e * 100).toFixed(1)}%`;
+    energyFill.dataset.level = e < 0.25 ? 'low' : e < 0.5 ? 'mid' : 'high';
+  };
+  const resetClimb = () => {
+    sim.reset();
+    scene.syncClimber(sim, true);
+    showEnergy();
+  };
+
   function build(): void {
     // A boulder with no feasible start pose is skipped deterministically (seed + 1, ...).
     let g = generateBoulder(params);
@@ -71,6 +95,7 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
     sim = s;
     scene.setBoulder(g);
     scene.syncClimber(sim, true);
+    showEnergy();
     setStatus(`${policy?.name ?? 'loading policy…'} · seed ${params.seed} · ${g.holds.length} holds`);
   }
 
@@ -85,21 +110,21 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
     const a = await policy.act(sim);
     const r = sim.step(a);
     scene.syncClimber(sim);
+    if (r.event === 'dyno') scene.hop();
+    showEnergy();
     setStatus(`${policy.name} · seed ${params.seed} · step ${sim.steps} · ${r.event}`);
     if (r.terminated || r.truncated) {
-      if ((r.event === 'fall' || r.event === 'stuck') && !reducedMotion) {
+      if (FALL_EVENTS.has(r.event) && !reducedMotion) {
         scene.fall(); // rigid: the whole figure tips and drops as one piece
         window.clearTimeout(timer);
         timer = window.setTimeout(() => {
           if (disposed) return;
-          sim.reset();
-          scene.syncClimber(sim, true);
+          resetClimb();
           schedule(700);
         }, FALL_MS);
         return;
       }
-      sim.reset();
-      scene.syncClimber(sim, true);
+      resetClimb();
       return schedule(1500);
     }
     schedule(opts.stepMs ?? 450);
@@ -149,10 +174,7 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
 
   const handle: BoulderClimberHandle = {
     newBoulder,
-    restart() {
-      sim.reset();
-      scene.syncClimber(sim, true);
-    },
+    restart: resetClimb,
     dispose() {
       disposed = true;
       window.clearTimeout(timer);

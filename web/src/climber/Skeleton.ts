@@ -174,6 +174,9 @@ interface PoseTarget {
   eff: V3[];
 }
 
+const HOP_UP = 0.22; // dyno arc height, in H
+const HOP_AWAY = 0.08; // dyno arc distance off the wall, in H
+const HOP_SPEEDUP = 2.5; // limbs and torso move this much faster during a dyno
 const FALL_TILT = 0.9; // rad, figure tips away from the rock
 const FALL_GRAVITY = 6; // world units / s^2
 
@@ -195,6 +198,9 @@ export class Skeleton {
   private maxComSpeed: number;
   private snapNext = true;
   private fall?: { t: number; pivot: V3; axis: V3; away: V3; frozen: Float64Array; floor: number };
+  /** dyno in progress: the torso arcs up and off the wall while the limbs move faster */
+  private hop?: { t: number; duration: number };
+  private hopOffset: V3 = [0, 0, 0];
 
   constructor(opts: SkeletonOptions = {}) {
     this.H = opts.height ?? figureHeight();
@@ -220,6 +226,8 @@ export class Skeleton {
   snap(): void {
     this.snapNext = true;
     this.fall = undefined;
+    this.hop = undefined;
+    this.hopOffset = [0, 0, 0];
   }
 
   /**
@@ -235,6 +243,16 @@ export class Skeleton {
       this.fall = undefined;
       this.solve();
     }
+  }
+
+  /** A dyno: over `duration` seconds the torso arcs up and away from the wall and back, and the
+   * limbs travel faster. Bones are still rebuilt by IK every frame, so nothing stretches. */
+  startHop(duration = 0.4): void {
+    if (this.cur) this.hop = { t: 0, duration };
+  }
+
+  get hopping(): boolean {
+    return !!this.hop;
   }
 
   /** Start a rigid fall from the current pose. The body moves as one piece; nothing deforms. */
@@ -254,10 +272,20 @@ export class Skeleton {
   update(dt: number): void {
     if (!this.cur || !this.tgt) return;
     if (this.fall) return this.updateFall(dt);
-    const k = 1 - Math.exp(-this.easeRate * dt);
     const c = this.cur, t = this.tgt;
-    c.com = approach(c.com, t.com, k, this.maxComSpeed * dt);
-    c.eff = c.eff.map((e, i) => approach(e, t.eff[i], k, this.maxLimbSpeed * dt));
+    let speed = 1;
+    this.hopOffset = [0, 0, 0];
+    if (this.hop) {
+      this.hop.t += dt;
+      const s = Math.min(1, this.hop.t / this.hop.duration);
+      const lift = Math.sin(Math.PI * s);
+      this.hopOffset = add(scale(c.up, HOP_UP * this.H * lift), scale(c.fwd, -HOP_AWAY * this.H * lift));
+      speed = HOP_SPEEDUP;
+      if (s >= 1) this.hop = undefined;
+    }
+    const k = 1 - Math.exp(-this.easeRate * speed * dt);
+    c.com = approach(c.com, t.com, k, this.maxComSpeed * speed * dt);
+    c.eff = c.eff.map((e, i) => approach(e, t.eff[i], k, this.maxLimbSpeed * speed * dt));
     c.up = norm(add(c.up, scale(sub(t.up, c.up), k)));
     c.fwd = norm(add(c.fwd, scale(sub(t.fwd, c.fwd), k)), t.fwd);
     this.solve();
@@ -279,7 +307,7 @@ export class Skeleton {
     this.up = up;
     this.fwd = fwd;
     this.right = right;
-    const com = c.com;
+    const com = add(c.com, this.hopOffset);
     const neck = madd(com, up, FIGURE.comToNeck * H);
     const pelvis = madd(com, up, -FIGURE.hipDown * H);
     this.set(J.COM, com);
