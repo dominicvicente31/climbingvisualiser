@@ -50,6 +50,11 @@ export class ClimberRig {
     this.skeleton.snap();
   }
 
+  /** Dyno arc for the move just set with setPose (skipped under reduced motion: the pose snaps). */
+  hop(): void {
+    if (!this.reducedMotion) this.skeleton.startHop();
+  }
+
   /** Rigid fall from the current pose (callers skip this under prefers-reduced-motion). */
   fall(): void {
     this.skeleton.startFall(0);
