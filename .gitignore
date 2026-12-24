@@ -7,6 +7,7 @@ __pycache__/
 .pytest_cache/
 training/runs/
 web/public/models/*.onnx
+web/public/models/*.meta.json
 web/public/boulders/
 assets/rocks/raw/
 assets/rocks/baked/

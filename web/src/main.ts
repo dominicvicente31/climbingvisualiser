@@ -4,7 +4,8 @@ import { mountBoulderClimber } from './embed';
 // Dev-only URL overrides for checking the UI, e.g. ?stepMs=2000&difficulty=hard&style=solid
 const q = new URLSearchParams(location.search);
 mountBoulderClimber(document.getElementById('app')!, {
-  modelUrl: '/models/climber.onnx', // falls back to the heuristic policy if the file is missing
+  // VITE_MODEL_URL (e.g. the Hugging Face resolve URL) overrides the local copy; a missing model falls back to the heuristic
+  modelUrl: import.meta.env.VITE_MODEL_URL ?? '/models/climber.onnx',
   stepMs: q.has('stepMs') ? Number(q.get('stepMs')) : undefined,
   difficulty: (q.get('difficulty') as 'easy' | 'normal' | 'hard' | null) ?? undefined,
   style: (q.get('style') as 'dots' | 'solid' | null) ?? undefined,
