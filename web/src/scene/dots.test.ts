@@ -77,8 +77,8 @@ describe('point budget', () => {
   it('uses 16k rock dots on wide containers and 8k on narrow ones', () => {
     expect(dotBudget(1200, 470).rock).toBe(16_000);
     expect(dotBudget(500, 470).rock).toBe(8_000);
-    expect(dotBudget(1200, 470).reach).toBe(148); // 23 rings of 6 + the chosen ring of 10
-    expect(dotBudget(1200, 470).holdsEach).toBe(9); // (4,700 - 148) left / 470 holds
+    expect(dotBudget(1200, 470).reach).toBe(198); // 23 rings of 8 + the chosen ring of 14
+    expect(dotBudget(1200, 470).holdsEach).toBe(9); // (4,700 - 198) left / 470 holds
     expect(dotBudget(1200, 60).holdsEach).toBe(20); // capped at holdDotsMax
     expect(dotBudget(500, 470).holdsEach).toBe(9); // narrow screens don't get more hold dots
   });

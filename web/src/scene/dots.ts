@@ -76,11 +76,11 @@ export const DOT_STYLE: DotStyle = {
   holdDotsMin: 2,
   holdSpread: 0.035,
   reachColor: '#ffa94d',
-  reachChosenColor: '#ffe8cc',
-  reachSize: 0.011,
-  reachRingDots: 6,
-  reachChosenDots: 10,
-  reachRadius: 0.032,
+  reachChosenColor: '#ffe066',
+  reachSize: 0.013,
+  reachRingDots: 8,
+  reachChosenDots: 14,
+  reachRadius: 0.036,
   maxPoints: HARD_POINT_CAP,
 };
 
