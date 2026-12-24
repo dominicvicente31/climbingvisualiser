@@ -32,6 +32,8 @@ def main() -> None:
     ap.add_argument("--model", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=Path("../web/public/models/climber.onnx"))
     ap.add_argument("--heldout-json", type=Path, default=None, help="runs/<x>/heldout.json to embed in metadata")
+    ap.add_argument("--baseline-json", type=Path, default=None,
+                    help="heuristic held-out eval (python -m climb.eval --split heldout) to show next to the model")
     args = ap.parse_args()
 
     model = MaskablePPO.load(args.model, device="cpu")
@@ -45,6 +47,8 @@ def main() -> None:
     meta = {"spec_version": SPEC["version"], "obs_dim": OBS_DIM, "n_actions": N_ACTIONS}
     if args.heldout_json:
         meta["heldout"] = json.loads(args.heldout_json.read_text())
+    if args.baseline_json:
+        meta["baseline_heldout"] = json.loads(args.baseline_json.read_text())
     args.out.with_suffix(".meta.json").write_text(json.dumps(meta, indent=2))
     print("wrote", args.out)
 

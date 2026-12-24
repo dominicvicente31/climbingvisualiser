@@ -1,6 +1,6 @@
 import './styles.css';
 import { DEFAULT_PARAMS, generateBoulder, type BoulderParams } from './boulder/generator';
-import { loadPolicy, type Policy } from './agent/policy';
+import { OnnxPolicy, heldoutSummary, loadPolicy, type Policy } from './agent/policy';
 import { BoulderScene } from './scene/BoulderScene';
 import { ClimbSim, InfeasibleStartError } from './sim/ClimbSim';
 import { mulberry32 } from './boulder/noise';
@@ -145,7 +145,8 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
       <button data-a="style">${scene.getStyle() === 'dots' ? 'Solid view' : 'Dot view'}</button>
       <label>Roughness <input data-p="roughness" type="range" min="0" max="0.8" step="0.05" value="${params.roughness}"></label>
       <label>Elongation <input data-p="elongation" type="range" min="0.7" max="1.6" step="0.05" value="${params.elongation}"></label>
-      <div class="bc-status"></div>`;
+      <div class="bc-status"></div>
+      <div class="bc-result" hidden></div>`;
     container.appendChild(panel);
     status = panel.querySelector('.bc-status') as HTMLElement;
     panel.addEventListener('click', (e) => {
@@ -188,6 +189,12 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
   loadPolicy(opts.modelUrl).then((p) => {
     policy = p;
     setStatus(`${p.name} · seed ${params.seed}`);
+    const summary = p instanceof OnnxPolicy ? heldoutSummary(p.meta) : null;
+    const result = container.querySelector<HTMLElement>('.bc-result');
+    if (summary && result) {
+      result.textContent = summary;
+      result.hidden = false;
+    }
     schedule(800);
   });
   return handle;

@@ -6,7 +6,23 @@ export interface ModelMeta {
   spec_version: number;
   obs_dim: number;
   n_actions: number;
-  heldout?: { success_rate: number; episodes: number; mean_steps_to_top: number | null };
+  heldout?: HeldoutStats;
+  /** the heuristic baseline on the same held-out boulders */
+  baseline_heldout?: HeldoutStats;
+}
+
+export interface HeldoutStats {
+  success_rate: number;
+  episodes: number;
+  mean_steps_to_top: number | null;
+}
+
+/** One line for the UI: the model's held-out top-out rate, next to the heuristic's when known. */
+export function heldoutSummary(meta: Pick<ModelMeta, 'heldout' | 'baseline_heldout'>): string | null {
+  if (!meta.heldout) return null;
+  const pct = (s: HeldoutStats) => `${Math.round(s.success_rate * 100)}%`;
+  const vs = meta.baseline_heldout ? ` vs heuristic ${pct(meta.baseline_heldout)}` : '';
+  return `Held-out boulders: tops out ${pct(meta.heldout)}${vs} (${meta.heldout.episodes} climbs)`;
 }
 
 /** A model is only usable if it was trained against this exact sim spec. Returns a reason if not. */

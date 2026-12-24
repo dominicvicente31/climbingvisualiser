@@ -17,3 +17,4 @@
 .bc-energy-fill[data-level='mid'] { background: #ffd43b; }
 .bc-energy-fill[data-level='low'] { background: #ff6b6b; }
 @media (prefers-reduced-motion: reduce) { .bc-energy-fill { transition: none; } }
+.bc-result { color: #ffa94d; max-width: 220px; }
