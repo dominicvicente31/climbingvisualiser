@@ -21,8 +21,8 @@ from .eval import evaluate
 from .splits import HELDOUT_SEEDS, TRAIN_SEEDS, VAL_SEEDS
 
 
-def make_env(boulder_fn=None):
-    env = ClimbEnv(seed_range=TRAIN_SEEDS, boulder_fn=boulder_fn)
+def make_env(boulder_fn=None, boulders="procedural"):
+    env = ClimbEnv(seed_range=TRAIN_SEEDS, boulder_fn=boulder_fn, boulders=boulders)
     return ActionMasker(env, lambda e: e.unwrapped.action_masks())
 
 
@@ -39,7 +39,12 @@ def main() -> None:
     ap.add_argument("--val-episodes", type=int, default=1000)
     ap.add_argument("--heldout", action="store_true",
                     help="also evaluate held-out; only for the final, already-selected model")
+    ap.add_argument("--boulders", choices=["procedural", "web"], default="procedural",
+                    help="web = train on the baked demo boulder pool and evaluate on baked val "
+                         "(cd web && npm run bake:boulders)")
     args = ap.parse_args()
+    if args.rocks_dir and args.boulders == "web":
+        ap.error("--rocks-dir and --boulders web are mutually exclusive")
     torch.set_num_threads(args.torch_threads)
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -49,7 +54,7 @@ def main() -> None:
         print(f"scanned rocks: {len(train)} train / {len(held)} held-out")
         boulder_fn, eval_fn = picker(train), (picker(held) if held else None)
 
-    venv = make_vec_env(lambda: make_env(boulder_fn), n_envs=args.n_envs, seed=args.seed,
+    venv = make_vec_env(lambda: make_env(boulder_fn, args.boulders), n_envs=args.n_envs, seed=args.seed,
                          vec_env_cls=SubprocVecEnv if args.vec == "subproc" else None)
     if args.resume:
         model = MaskablePPO.load(args.resume, env=venv, device="cpu", tensorboard_log=str(args.out / "tb"))
@@ -58,13 +63,14 @@ def main() -> None:
     model.learn(total_timesteps=args.timesteps, reset_num_timesteps=args.resume is None)
     model.save(args.out / "model")
 
-    val = evaluate(model, n_episodes=args.val_episodes, seed_range=VAL_SEEDS)
+    val = evaluate(model, n_episodes=args.val_episodes, seed_range=VAL_SEEDS, boulders=args.boulders)
     print("VAL:", val)
     (args.out / "val.json").write_text(__import__("json").dumps(val, indent=2))
 
     if not args.heldout:  # selection happens on val; held-out is looked at once, for the chosen model
         return
-    stats = evaluate(model, n_episodes=200, seed_range=HELDOUT_SEEDS, boulder_fn=eval_fn)
+    stats = evaluate(model, n_episodes=200, seed_range=HELDOUT_SEEDS, boulder_fn=eval_fn,
+                     boulders=args.boulders)
     print("HELD-OUT:", stats)
     (args.out / "heldout.json").write_text(__import__("json").dumps(stats, indent=2))
 
