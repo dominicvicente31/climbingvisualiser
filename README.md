@@ -53,6 +53,7 @@ npm install
 npm run dev          # local viewer
 npm test             # sim parity + skeleton + dot tests
 npm run build:lib    # embeddable build in web/dist-lib/
+npm run bake:boulders  # demo boulders -> assets/boulders/web/ for training/eval with --boulders web (~5 min)
 ```
 
 Training (Windows paths shown; on macOS/Linux use `.venv/bin/activate`):

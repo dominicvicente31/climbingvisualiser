@@ -41,6 +41,30 @@ A website widget: a generated 3D boulder with a small climber that has learned t
 | Boulder JSON | `shared/boulder.schema.json` | `boulder.py`, `bake_boulders.py`, `ingest_meshes.py` | `ClimbSim.ts`, `dataset.py` |
 | Policy file | `climber.onnx` (`obs[B,327] -> logits[B,96]`) + `climber.meta.json` | `export_onnx.py` | `policy.ts` |
 | Parity fixture | `shared/fixtures/parity_v5.json` | `make_parity_fixture.py` | `pytest`, `vitest` |
+| Baked web boulders (holds only, `.npy`) | `web/scripts/bake-boulders.ts` header | `npm run bake:boulders` | `climb/web_boulders.py` |
+| Web boulder fixture | `shared/fixtures/web_boulders_v1.json` | `npm run bake:boulders -- --fixture ...` | `bake.test.ts`, `test_web_boulders.py` |
+
+## Boulders: procedural vs baked web
+
+There are two boulder generators. `training/climb/boulder.py` `make_boulder` (a lumpy ellipsoid dome) is what training has used so far; `web/src/boulder/generator.ts` `generateBoulder` (a displaced icosphere with area-weighted hold sampling) is what the demo shows. They do not produce the same holds: on the 200 val seeds the web boulders are taller (mean max hold height 1.30 vs 1.11, 90th-percentile hold height 1.18 vs 0.98), start higher off the ground (lowest hold 0.09 vs -0.01), and have much less spread in hold quality (sd 0.10 vs 0.23, same 0.60 mean).
+
+To train and evaluate on the demo's own boulders, `cd web && npm run bake:boulders` (`web/scripts/bake-boulders.ts`, about 5 minutes) calls `generateBoulder({ ...DEFAULT_PARAMS, seed })` exactly as `embed.ts` does and writes holds only to `assets/boulders/web/` (git-ignored):
+
+| File | Content |
+|---|---|
+| `<split>.holds.npy` | `(H, 7)` rows `px py pz nx ny nz quality`; float32 for `train`, float64 for `val`/`heldout` (exactly what the demo simulates) |
+| `<split>.index.npy` | `(B, 4)` int32 `requested_seed, used_seed, row_offset, hold_count` |
+| `<split>.meta.json` | `format: web-boulders-v1`, params, `seed_range`, dtype, skipped seeds, bake time |
+
+Splits: all of `VAL_SEEDS` and `HELDOUT_SEEDS` (200 each), and a train pool of 15,000 seeds evenly spread over `TRAIN_SEEDS` (197 MB; 20,000 would be 263 MB). The seed ranges are copied from `splits.py`, and the loader refuses a meta whose `seed_range` differs.
+
+**Skip rule.** The bake applies `embed.ts`'s InfeasibleStart rule (try seed, seed + 1, ... with the TS `ClimbSim`) and records `used_seed`, so Python never regenerates or skips: a lookup by `requested_seed` returns the boulder the demo shows for that seed. (For the current spec, none of the 15,400 baked seeds needed a skip, and none of the float32 train boulders became infeasible in Python.) If one ever does, `ClimbEnv` redraws from the pool (train) or moves to seed + 1 (val/heldout).
+
+**Python.** `climb/web_boulders.py` `load_web_split(split)` loads the arrays once per process and builds a float64 `Boulder` per request (about 0.01 ms). `ClimbEnv(boulders="web")` takes the split from `seed_range`. For the train split it draws a pool index uniformly with `np_random`; for val/heldout it draws a seed in the range, as procedural mode does, and looks it up. `train.py` and `eval.py` take `--boulders web|procedural` (default `procedural`). Env reset is about 3 ms with web boulders, against 68 ms procedural (54 ms of that is `make_boulder`).
+
+**Parity.** `shared/fixtures/web_boulders_v1.json` holds two baked val seeds in the float32 layout. `web/src/boulder/bake.test.ts` regenerates them and compares every value to within 1e-6, and `training/tests/test_web_boulders.py` reads the same fixture, checks the env's web mode, and, when a bake is present, checks that the `.npy` files agree with it. After any change to the generator or `DEFAULT_PARAMS`, re-bake and regenerate the fixture (`npm run bake:boulders -- --fixture ../shared/fixtures/web_boulders_v1.json --fixture-seeds 500000,500001`).
+
+Heuristic baseline on VAL (1,000 episodes each): procedural 53.9% top-out (35.3 steps to top), web 65.2% (29.9 steps). So the fall tuning does not carry over one to one: web boulders are easier for the heuristic, with fewer falls (205 vs 254) and fewer pumped endings (50 vs 90), which fits their narrower quality spread.
 
 ## Embedding in your website
 
