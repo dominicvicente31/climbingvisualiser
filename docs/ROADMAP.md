@@ -16,7 +16,7 @@ Each phase ends with something demoable.
 - [x] Train and evaluate on the exact boulders the demo shows (`--boulders web`)
 
 ## Phase 2: real rocks (≈1-2 weeks)
-- [ ] Collect 30+ licensed meshes (`rock-curator`), fill `manifest.json` (47 candidates proposed in `assets/rocks/CANDIDATES.md`, awaiting approval)
+- [ ] Collect 30+ licensed meshes (`rock-curator`), fill `manifest.json` (to do later: 47 candidates proposed in `assets/rocks/CANDIDATES.md`, approve a batch when Phase 2 starts)
 - [ ] Replace v0 hold sampling with curvature-based hold detection
 - [ ] Retrain on scanned + procedural; evaluate on held-out scanned rocks
 - [ ] Render the real mesh in the viewer instead of the procedural one
