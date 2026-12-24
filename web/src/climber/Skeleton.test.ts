@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import fixture from '../../../shared/fixtures/parity_v2.json';
+import fixture from '../../../shared/fixtures/parity_v4.json';
+import spec from '../../../shared/sim_spec.json';
 import { DEFAULT_PARAMS, generateBoulder } from '../boulder/generator';
 import { mulberry32 } from '../boulder/noise';
-import { ClimbSim, REACH, type Hold, type Vec3 } from '../sim/ClimbSim';
+import { ClimbSim, InfeasibleStartError, REACH, computeBodyFrame, type Hold, type Vec3 } from '../sim/ClimbSim';
 import { BONES, FIGURE, J, LIMB_DEFS, Skeleton, figureHeight, limbExtent, solveTwoBone, vdist, type V3 } from './Skeleton';
 import { CLIMBER_SHARES, buildClimberDots, climberDotCounts, poseClimberDots } from './climberDots';
 
 function drive(sk: Skeleton, sim: ClimbSim, snap = false) {
   if (snap) sk.snap();
   sk.setTarget(
-    sim.com(),
+    sim.bodyFrame(),
     sim.attached.map((i) => sim.holds[i].position as Vec3),
-    sim.attached.map((i) => sim.holds[i].normal as Vec3),
   );
 }
 
@@ -97,8 +97,47 @@ describe('figure build', () => {
       check();
     }
     expect(total).toBeGreaterThan(0);
-    // most limbs should actually be on their hold at the v2 scale
-    expect(pinned / total).toBeGreaterThan(0.5);
+    // spec v3: the sim only allows reachable poses, so EVERY limb is on its hold (was ~78% at v2)
+    expect(pinned).toBe(total);
+  });
+
+  it('heuristic replays: after easing settles the skeleton pins every limb exactly to its hold (100%)', () => {
+    let pinned = 0, total = 0, climbs = 0;
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      let sim: ClimbSim;
+      try {
+        sim = new ClimbSim(generateBoulder({ ...DEFAULT_PARAMS, seed, detail: 4 }).holds, () => 1.0);
+      } catch (e) {
+        if (e instanceof InfeasibleStartError) continue;
+        throw e;
+      }
+      climbs++;
+      const sk = new Skeleton();
+      drive(sk, sim, true);
+      for (let step = 0; step < 40; step++) {
+        const r = sim.step(sim.heuristicAction());
+        if (r.event === 'stuck') break;
+        drive(sk, sim);
+        for (let f = 0; f < 240; f++) sk.update(1 / 60); // easing settles
+        expectFixedBones(sk);
+        LIMB_DEFS.forEach((L, i) => {
+          const hold = sim.holds[sim.attached[i]].position as V3;
+          expect(vdist(sk.joint(L.end), hold)).toBeLessThan(1e-6);
+          total++;
+          pinned++;
+        });
+        if (r.terminated || r.truncated) break;
+      }
+    }
+    expect(climbs).toBeGreaterThanOrEqual(5);
+    expect(total).toBeGreaterThan(100);
+    expect(pinned).toBe(total);
+  });
+
+  it('single source of truth: Skeleton proportions come from shared/sim_spec.json body', () => {
+    expect(FIGURE.upperArm).toBe(spec.body.upper_arm);
+    expect(FIGURE.minBendDeg).toBe(spec.body.bend_min_deg);
+    expect(new Skeleton().H).toBeCloseTo(REACH * spec.body.h_per_reach, 12);
   });
 
   it('two-bone IK respects the bend limits and never lengthens bones', () => {
@@ -119,7 +158,8 @@ describe('figure build', () => {
     const sk = new Skeleton();
     // symmetric pose on a vertical wall facing +z: holds mirrored across x = 0
     const n: Vec3 = [0, 0, 1];
-    sk.setTarget([0, 1, 0.09], [[-0.12, 1.2, 0], [0.12, 1.2, 0], [-0.08, 0.8, 0], [0.08, 0.8, 0]], [n, n, n, n]);
+    const wall: Hold[] = ([[-0.12, 1.2, 0], [0.12, 1.2, 0], [-0.08, 0.8, 0], [0.08, 0.8, 0]] as Vec3[]).map((position) => ({ position, normal: n, quality: 1 }));
+    sk.setTarget(computeBodyFrame(wall, [0, 1, 2, 3]), wall.map((h) => h.position));
     const pairs = [[J.L_ELBOW, J.R_ELBOW], [J.L_HAND, J.R_HAND], [J.L_KNEE, J.R_KNEE], [J.L_FOOT, J.R_FOOT]];
     for (const [l, r] of pairs) {
       const L = sk.joint(l), R = sk.joint(r);

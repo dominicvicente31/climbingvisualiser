@@ -8,8 +8,11 @@ import numpy as np
 from gymnasium import spaces
 
 from .boulder import Boulder, make_boulder
-from .sim import SPEC, N_ACTIONS, OBS_DIM, ClimbSim
+from .sim import SPEC, N_ACTIONS, OBS_DIM, ClimbSim, InfeasibleStart
 from .splits import TRAIN_SEEDS
+
+
+MAX_SKIPS = 50
 
 
 class ClimbEnv(gym.Env):
@@ -34,8 +37,16 @@ class ClimbEnv(gym.Env):
             bseed = int(options["boulder_seed"])
         else:
             bseed = int(self.np_random.integers(*self.seed_range))
-        b = self.boulder_fn(bseed)
-        self.sim = ClimbSim(b.positions, b.normals, b.quality, rng=lambda: float(self.np_random.random()))
+        # A boulder with no feasible start pose is skipped deterministically: try bseed+1, bseed+2, ...
+        for attempt in range(MAX_SKIPS):
+            b = self.boulder_fn(bseed)
+            try:
+                self.sim = ClimbSim(b.positions, b.normals, b.quality, rng=lambda: float(self.np_random.random()))
+                break
+            except InfeasibleStart:
+                bseed += 1
+        else:
+            raise InfeasibleStart(f"{MAX_SKIPS} consecutive boulders had no feasible start pose")
         return self.sim.observation(), {"boulder_seed": bseed}
 
     def step(self, action):

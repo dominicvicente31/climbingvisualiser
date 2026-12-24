@@ -2,7 +2,7 @@ import './styles.css';
 import { DEFAULT_PARAMS, generateBoulder, type BoulderParams } from './boulder/generator';
 import { loadPolicy, type Policy } from './agent/policy';
 import { BoulderScene } from './scene/BoulderScene';
-import { ClimbSim } from './sim/ClimbSim';
+import { ClimbSim, InfeasibleStartError } from './sim/ClimbSim';
 import { mulberry32 } from './boulder/noise';
 import type { DotStyle } from './scene/dots';
 import type { ClimberStyle } from './climber/ClimberRig';
@@ -54,9 +54,22 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
   const setStatus = (s: string) => status && (status.textContent = s);
 
   function build(): void {
-    const g = generateBoulder(params);
+    // A boulder with no feasible start pose is skipped deterministically (seed + 1, ...).
+    let g = generateBoulder(params);
+    let s: ClimbSim | undefined;
+    for (let attempt = 0; attempt < 50 && !s; attempt++) {
+      try {
+        s = new ClimbSim(g.holds, mulberry32(params.seed + 12345));
+      } catch (e) {
+        if (!(e instanceof InfeasibleStartError)) throw e;
+        params = { ...params, seed: params.seed + 1 };
+        g.geometry.dispose();
+        g = generateBoulder(params);
+      }
+    }
+    if (!s) throw new Error('no climbable boulder found');
+    sim = s;
     scene.setBoulder(g);
-    sim = new ClimbSim(g.holds, mulberry32(params.seed + 12345));
     scene.syncClimber(sim, true);
     setStatus(`${policy?.name ?? 'loading policy…'} · seed ${params.seed} · ${g.holds.length} holds`);
   }
@@ -74,7 +87,7 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
     scene.syncClimber(sim);
     setStatus(`${policy.name} · seed ${params.seed} · step ${sim.steps} · ${r.event}`);
     if (r.terminated || r.truncated) {
-      if (r.event === 'fall' && !reducedMotion) {
+      if ((r.event === 'fall' || r.event === 'stuck') && !reducedMotion) {
         scene.fall(); // rigid: the whole figure tips and drops as one piece
         window.clearTimeout(timer);
         timer = window.setTimeout(() => {

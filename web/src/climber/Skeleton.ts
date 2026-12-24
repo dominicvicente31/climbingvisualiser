@@ -4,35 +4,39 @@
 //
 // The skeleton never decides where limbs go: targets (COM, hold positions, hold normals) come
 // from ClimbSim via BoulderScene.syncClimber. It only turns those targets into a body.
-import { REACH } from '../sim/ClimbSim';
+import { BODY, REACH, type BodyFrame } from '../sim/ClimbSim';
 
 export type V3 = [number, number, number];
 
-/** Body proportions as fractions of figure height H. See docs/ARCHITECTURE.md, "Climber figure". */
+/**
+ * Body proportions as fractions of figure height H. Read from shared/sim_spec.json "body"
+ * (single source of truth, also used by the sim's feasibility rule). See docs/ARCHITECTURE.md,
+ * "Climber figure".
+ */
 export const FIGURE = {
   /** sim reach = reachFraction * H, so H = REACH / reachFraction. */
-  reachFraction: 0.55,
-  headRadius: 0.07,
-  neckToHead: 0.13,
-  comToNeck: 0.15,
-  torsoLength: 0.3,
-  torsoRadius: 0.09,
-  shoulderUp: 0.15,
-  shoulderHalf: 0.115,
-  hipDown: 0.15,
-  hipHalf: 0.075,
-  upperArm: 0.2,
-  forearm: 0.2,
-  thigh: 0.24,
-  shin: 0.24,
-  armRadius: 0.025,
-  legRadius: 0.035,
-  minBendDeg: 10,
-  maxBendDeg: 170,
+  reachFraction: 1 / BODY.h_per_reach,
+  headRadius: BODY.head_radius,
+  neckToHead: BODY.neck_to_head,
+  comToNeck: BODY.shoulder_up,
+  torsoLength: BODY.shoulder_up + BODY.hip_down,
+  torsoRadius: BODY.torso_radius,
+  shoulderUp: BODY.shoulder_up,
+  shoulderHalf: BODY.shoulder_half,
+  hipDown: BODY.hip_down,
+  hipHalf: BODY.hip_half,
+  upperArm: BODY.upper_arm,
+  forearm: BODY.forearm,
+  thigh: BODY.thigh,
+  shin: BODY.shin,
+  armRadius: BODY.arm_radius,
+  legRadius: BODY.leg_radius,
+  minBendDeg: BODY.bend_min_deg,
+  maxBendDeg: BODY.bend_max_deg,
 } as const;
 
 /** Figure height for a given sim reach (default: reach from shared/sim_spec.json). */
-export const figureHeight = (reach: number = REACH): number => reach / FIGURE.reachFraction;
+export const figureHeight = (reach: number = REACH): number => reach * BODY.h_per_reach;
 
 export const J = {
   COM: 0,
@@ -170,26 +174,8 @@ interface PoseTarget {
   eff: V3[];
 }
 
-const WORLD_UP: V3 = [0, 1, 0];
 const FALL_TILT = 0.9; // rad, figure tips away from the rock
 const FALL_GRAVITY = 6; // world units / s^2
-
-/**
- * Torso frame from attached hold normals: forward faces the rock (-mean normal); up is world
- * up projected onto the surface tangent plane. On near-horizontal surfaces the projection
- * vanishes, so a little world up is blended back in: up.y is always > 0 (head above hips).
- */
-export function torsoFrame(normals: V3[]): { fwd: V3; up: V3; right: V3 } {
-  let n: V3 = [0, 0, 0];
-  for (const m of normals) n = add(n, m);
-  n = norm(n, [0, 0, 1]);
-  const t = sub(WORLD_UP, scale(n, dot(WORLD_UP, n)));
-  const blend = Math.max(0, 0.3 - len(t));
-  const up = norm(madd(t, WORLD_UP, blend));
-  const fwdRaw = scale(n, -1);
-  const fwd = norm(sub(fwdRaw, scale(up, dot(fwdRaw, up))), [0, 0, -1]);
-  return { fwd, up, right: cross(fwd, up) };
-}
 
 export class Skeleton {
   readonly H: number;
@@ -236,10 +222,13 @@ export class Skeleton {
     this.fall = undefined;
   }
 
-  /** New targets from the sim: COM (torso center), limb hold positions and hold normals (LH, RH, LF, RF). */
-  setTarget(com: V3, effectors: V3[], normals: V3[]): void {
-    const { fwd, up } = torsoFrame(normals);
-    this.tgt = { com: [...com], fwd, up, eff: effectors.map((e) => [...e] as V3) };
+  /**
+   * New targets from the sim: the torso frame (ClimbSim.bodyFrame, the single definition shared
+   * with the feasibility rule) and the attached hold positions (LH, RH, LF, RF).
+   */
+  setTarget(frame: BodyFrame, effectors: V3[]): void {
+    const { com, fwd, up } = frame;
+    this.tgt = { com: [...com], fwd: [...fwd], up: [...up], eff: effectors.map((e) => [...e] as V3) };
     if (this.snapNext || !this.cur) {
       this.cur = { com: [...com], fwd: [...fwd], up: [...up], eff: effectors.map((e) => [...e] as V3) };
       this.snapNext = false;
