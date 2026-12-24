@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import fixture from '../../../shared/fixtures/parity_v4.json';
+import fixture from '../../../shared/fixtures/parity_v5.json';
 import spec from '../../../shared/sim_spec.json';
 import { DEFAULT_PARAMS, generateBoulder } from '../boulder/generator';
 import { mulberry32 } from '../boulder/noise';

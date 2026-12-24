@@ -1,24 +1,45 @@
 // TS twin of training/climb/sim.py. Keep them identical; ClimbSim.test.ts enforces it
-// against shared/fixtures/parity_v4.json. Constants come from shared/sim_spec.json.
+// against shared/fixtures/parity_v5.json. Constants come from shared/sim_spec.json.
 //
 // Spec v3 = feasible moves. The body (spec.body) has fixed-length limbs and bend limits.
 // bodyFrame() is the ONE definition of the torso pose (COM, facing, up, right, shoulder/hip
-// anchors); the Skeleton draws exactly this frame. A move (limb, slot) is valid iff the candidate
-// is within REACH of the current COM AND the resulting pose is feasible: every limb's hold lies
-// within [min_fold, max_ext] of its anchor and the left hand/foot is not right of the right one.
+// anchors); the Skeleton draws exactly this frame. A pose is feasible iff every limb's hold lies
+// within [min_fold, max_ext] of its anchor, feet are at least FOOT_BELOW_HIP below their hip
+// anchor along `up`, and the left hand/foot is not right of the right one.
 // If no move is valid the climber is "stuck" (episode ends).
+//
+// Spec v5 = dynamic moves (see docs/ARCHITECTURE.md "Dynamic moves (spec v5)"):
+//  * K = K_NEAR + K_FAR + K_FOOT candidate slots (near | highest within dyno_reach_com | foot zone);
+//    empty slots hold hold-index -1 (masked, zero features). `reach` only scales H and the obs.
+//  * STATIC move: target within the limb's max extension of its CURRENT anchor. DYNO (hands only):
+//    beyond that but within dyno_reach_factor * max extension. Both need a feasible resulting pose.
+//  * Difficulty D in [0, 1] per (limb, slot) drives energy cost and fall probability.
+//  * Energy E in [0, 1]; E <= 0 after paying a move = 'pumped'.
+//  * rng draws in step(): invalid action -> none; else draw 1 = fall check (always), draw 2 = dyno
+//    landing check (dynos only, only if draw 1 did not fall).
 import spec from '../../../shared/sim_spec.json';
 
 export const LIMBS = spec.limbs;
 export const K = spec.k;
+export const K_NEAR = spec.k_near;
+export const K_FAR = spec.k_far;
+export const K_FOOT = spec.k_foot;
 export const OBS_DIM = spec.obs_dim;
 export const N_ACTIONS = spec.n_actions;
+if (K !== K_NEAR + K_FAR + K_FOOT || OBS_DIM !== 15 + 13 * K || N_ACTIONS !== LIMBS * K) {
+  throw new Error('sim_spec.json is internally inconsistent');
+}
 export const REACH = spec.reach;
 export const BODY_OFFSET = spec.body_offset;
 export const MAX_STEPS = spec.max_steps;
 export const BODY = spec.body;
 /** Figure height in world units. */
 export const FIGURE_H = REACH * BODY.h_per_reach;
+/** Feet must be at least this far below their hip anchor along the torso up axis. */
+const FOOT_BELOW_HIP = BODY.foot_below_hip * FIGURE_H;
+/** Foot-zone point = COM - up * FOOT_ZONE_DROP. */
+const FOOT_ZONE_DROP = (BODY.hip_down + spec.foot_zone_leg_frac * (BODY.thigh + BODY.shin)) * FIGURE_H;
+const START_HAND_RISE = spec.start_hand_rise * FIGURE_H;
 
 const extent = (a: number, b: number, bendDeg: number) =>
   Math.sqrt(a * a + b * b + 2 * a * b * Math.cos((bendDeg * Math.PI) / 180));
@@ -39,7 +60,7 @@ export interface StepResult {
   reward: number;
   terminated: boolean;
   truncated: boolean;
-  event: 'invalid' | 'fall' | 'move' | 'topout' | 'stuck';
+  event: 'invalid' | 'fall' | 'move' | 'dyno' | 'dyno_fail' | 'pumped' | 'topout' | 'stuck';
 }
 /** Torso pose for a set of attached holds. anchors = left shoulder, right shoulder, left hip, right hip (limb order). */
 export interface BodyFrame {
@@ -48,6 +69,20 @@ export interface BodyFrame {
   up: Vec3;
   right: Vec3;
   anchors: [Vec3, Vec3, Vec3, Vec3];
+}
+
+/** Cached move table for one pose (see ClimbSim.movesFor). */
+interface Moves {
+  mask: boolean[];
+  kind: number[];
+  dist: number[];
+  cand: number[];
+  diff: number[];
+}
+
+/** Indices sorted ascending by value, ties by index (stable); Infinity-safe. */
+function argsortStable(v: number[]): number[] {
+  return v.map((_, i) => i).sort((a, b) => (v[a] < v[b] ? -1 : v[a] > v[b] ? 1 : a - b));
 }
 
 /** Thrown by the ClimbSim constructor / reset() when a boulder has no feasible start pose. */
@@ -119,10 +154,12 @@ export class ClimbSim {
   readonly topY: number;
   /** poses reached this episode (heuristic anti-cycling only) */
   private visited = new Set<string>();
-  private maskCache?: { key: string; mask: boolean[] };
+  /** Energy E in [0, 1]; 1 at reset. */
+  energy = 1.0;
+  private maskCache?: { key: string; moves: Moves };
 
   constructor(readonly holds: Hold[], private rng: Rng) {
-    if (holds.length < K + LIMBS) throw new Error('need at least K + LIMBS holds');
+    if (holds.length < K_NEAR + LIMBS) throw new Error('need at least K_NEAR + LIMBS holds');
     const ys = holds.map((h) => h.position[1]);
     this.baseY = Math.min(...ys);
     this.topY = Math.max(...ys);
@@ -144,33 +181,40 @@ export class ClimbSim {
       const dx = p[0] - a[0], dy = p[1] - a[1], dz = p[2] - a[2];
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (d > LIMB_MAX[l] + spec.feas_eps || d < LIMB_MIN[l] - spec.feas_eps) return false;
+      if (l >= 2 && dx * f.up[0] + dy * f.up[1] + dz * f.up[2] > -FOOT_BELOW_HIP + spec.feas_eps) return false;
       rc.push((p[0] - f.com[0]) * f.right[0] + (p[1] - f.com[1]) * f.right[1] + (p[2] - f.com[2]) * f.right[2]);
     }
     return rc[0] <= rc[1] + spec.cross_tol && rc[2] <= rc[3] + spec.cross_tol;
   }
 
   /**
-   * Start pose rule (deterministic). For each seed hold in ascending height (stable): group = seed
-   * + its 3 nearest holds, sorted by height; feet take the two lowest, hands the two highest
-   * (LH, RH, LF, RF = group[2], group[3], group[0], group[1]). Try the 4 left/right swap variants
-   * (none, swap hands, swap feet, swap both) and take the first pose that is feasible AND has at
-   * least one valid move. Throws InfeasibleStartError if nothing works.
+   * Start pose rule (deterministic, v5). For each seed hold in ascending height (stable): feet = the
+   * seed and its nearest hold; hands = the two holds nearest (excluding the feet) to the point
+   * START_HAND_RISE straight above the seed. Each pair is sorted by height (stable). Try the 4
+   * left/right swap variants (none, swap hands, swap feet, swap both) and take the first pose that is
+   * feasible AND has at least one valid move. Throws InfeasibleStartError if nothing works.
    */
   reset(): void {
     const ys = this.holds.map((h) => h.position[1]);
-    const order = this.holds.map((_, i) => i).sort((a, b) => ys[a] - ys[b]);
+    const order = argsortStable(ys);
     for (const seedI of order) {
       const d = this.holds.map((h, i) => (i === seedI ? Infinity : dist(h.position, this.holds[seedI].position)));
-      const near = this.holds.map((_, i) => i).sort((a, b) => d[a] - d[b]).slice(0, LIMBS - 1);
-      const group = [seedI, ...near].sort((a, b) => ys[a] - ys[b]);
+      const foot2 = argsortStable(d)[0];
+      const sp = this.holds[seedI].position;
+      const above: Vec3 = [sp[0], sp[1] + START_HAND_RISE, sp[2]];
+      const dh = this.holds.map((h, i) => (i === seedI || i === foot2 ? Infinity : dist(h.position, above)));
+      const h2 = argsortStable(dh).slice(0, 2);
+      const feetS = [seedI, foot2].sort((a, b) => ys[a] - ys[b]);
+      const handsS = [...h2].sort((a, b) => ys[a] - ys[b]);
       for (const [swapH, swapF] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
-        const hands = swapH ? [group[3], group[2]] : [group[2], group[3]];
-        const feet = swapF ? [group[1], group[0]] : [group[0], group[1]];
+        const hands = swapH ? [handsS[1], handsS[0]] : handsS;
+        const feet = swapF ? [feetS[1], feetS[0]] : feetS;
         const att = [...hands, ...feet];
-        if (this.poseFeasible(att) && this.maskFor(att).some(Boolean)) {
+        if (this.poseFeasible(att) && this.movesFor(att).mask.some(Boolean)) {
           this.attached = att;
           this.visited = new Set([att.join(',')]);
           this.steps = 0;
+          this.energy = 1.0;
           return;
         }
       }
@@ -182,37 +226,97 @@ export class ClimbSim {
     return this.bodyFrame(attached).com;
   }
 
-  candidates(com: Vec3, attached: number[] = this.attached): number[] {
+  /** Candidate slots and the distance of every hold to `com`. Slots hold -1 when empty (sentinel). */
+  private candD(com: Vec3, up: Vec3, att: number[]): { cand: number[]; d: number[] } {
     const d = this.holds.map((h) => dist(h.position, com));
-    for (const i of attached) if (i >= 0) d[i] = Infinity;
-    return this.holds.map((_, i) => i).sort((a, b) => d[a] - d[b]).slice(0, K);
+    const free = d.slice();
+    for (const i of att) if (i >= 0) free[i] = Infinity;
+    const near = argsortStable(free)
+      .slice(0, K_NEAR)
+      .map((i) => (Number.isFinite(free[i]) ? i : -1));
+    const taken = new Set<number>(near.filter((i) => i >= 0));
+    for (const i of att) if (i >= 0) taken.add(i);
+    const ok: number[] = [];
+    for (let i = 0; i < d.length; i++) if (d[i] <= spec.dyno_reach_com && !taken.has(i)) ok.push(i);
+    ok.sort((a, b) => this.holds[b].position[1] - this.holds[a].position[1] || a - b); // highest first, ties by index
+    const far = ok.slice(0, K_FAR);
+    while (far.length < K_FAR) far.push(-1);
+    for (const i of far) if (i >= 0) taken.add(i);
+    // foot zone: free holds nearest the point where a naturally extended foot lands
+    const zone: Vec3 = [com[0] - up[0] * FOOT_ZONE_DROP, com[1] - up[1] * FOOT_ZONE_DROP, com[2] - up[2] * FOOT_ZONE_DROP];
+    const dz = this.holds.map((h, i) => (taken.has(i) ? Infinity : dist(h.position, zone)));
+    const foot = argsortStable(dz)
+      .slice(0, K_FOOT)
+      .map((i) => (Number.isFinite(dz[i]) ? i : -1));
+    return { cand: [...near, ...far, ...foot], d };
   }
 
-  private maskFor(att: number[]): boolean[] {
-    const key = att.join(',');
-    if (this.maskCache && this.maskCache.key === key) return this.maskCache.mask;
-    const com = this.com(att);
-    const mask = new Array<boolean>(N_ACTIONS).fill(false);
-    this.candidates(com, att).forEach((c, s) => {
-      if (dist(this.holds[c].position, com) > REACH) return;
-      for (let l = 0; l < LIMBS; l++) {
-        const trial = [...att];
-        trial[l] = c;
-        mask[l * K + s] = this.poseFeasible(trial);
-      }
-    });
-    this.maskCache = { key, mask };
-    return mask;
+  /** K candidate slots: near | highest within dyno_reach_com | foot zone. Empty slot = -1. */
+  candidates(com: Vec3, attached: number[] = this.attached): number[] {
+    return this.candD(com, this.bodyFrame(attached).up, attached).cand;
   }
 
   /**
-   * Per-limb: action = limb * K + slot is valid iff the slot hold is within REACH of the COM and the pose after the move is feasible.
+   * For pose `att`: mask (allowed moves), kind (0 none, 1 static, 2 dyno), dist (anchor-to-target
+   * distance of each allowed move), cand (K slots, -1 empty), diff (difficulty D in [0, 1] for every
+   * limb/slot with a candidate; 1 for dyno-range moves).
+   */
+  private movesFor(att: number[]): Moves {
+    const key = att.join(',');
+    if (this.maskCache && this.maskCache.key === key) return this.maskCache.moves;
+    const f = this.bodyFrame(att);
+    const { cand } = this.candD(f.com, f.up, att);
+    const mask = new Array<boolean>(N_ACTIONS).fill(false);
+    const kind = new Array<number>(N_ACTIONS).fill(0);
+    const dists = new Array<number>(N_ACTIONS).fill(0);
+    const diff = new Array<number>(N_ACTIONS).fill(0);
+    cand.forEach((c, s) => {
+      if (c < 0) return;
+      const p = this.holds[c].position;
+      const steep = Math.max(0, -this.holds[c].normal[1]);
+      for (let l = 0; l < LIMBS; l++) {
+        const a = f.anchors[l];
+        const dx = p[0] - a[0], dy = p[1] - a[1], dz = p[2] - a[2];
+        const dd = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        let k: number;
+        if (dd <= LIMB_MAX[l] + spec.feas_eps) k = 1;
+        else k = l < 2 && dd <= spec.dyno_reach_factor * LIMB_MAX[l] ? 2 : 0;
+        if (k === 2) diff[l * K + s] = 1;
+        else {
+          const r = dd / LIMB_MAX[l];
+          const dv = spec.diff_w_reach * (r * r) + spec.diff_w_hold * (1 - this.holds[c].quality) + spec.diff_w_steep * steep;
+          diff[l * K + s] = Math.min(1, Math.max(0, dv));
+        }
+        if (k === 0) continue;
+        const trial = [...att];
+        trial[l] = c;
+        if (this.poseFeasible(trial)) {
+          mask[l * K + s] = true;
+          kind[l * K + s] = k;
+          dists[l * K + s] = dd;
+        }
+      }
+    });
+    const moves: Moves = { mask, kind, dist: dists, cand, diff };
+    this.maskCache = { key, moves };
+    return moves;
+  }
+
+  /** 'move' (static), 'dyno' or null (not allowed) for an action in the current pose. */
+  moveKind(action: number): 'move' | 'dyno' | null {
+    const k = this.movesFor(this.attached).kind[action];
+    return k === 1 ? 'move' : k === 2 ? 'dyno' : null;
+  }
+
+  /**
+   * Per-limb: action = limb * K + slot is valid iff the slot holds a candidate, the move is static or a
+   * (hand) dyno and the pose after the move is feasible.
    * Moves back to a pose already visited this episode are masked out unless every feasible move is a revisit,
    * so neither the policy (no memory) nor the heuristic can ping-pong. step() still accepts any feasible move.
    */
   validMask(): boolean[] {
-    const mask = this.maskFor(this.attached).slice();
-    const cand = this.candidates(this.com());
+    const { mask: m, cand } = this.movesFor(this.attached);
+    const mask = m.slice();
     const fresh = mask.map((ok, a) => {
       if (!ok) return false;
       const nxt = [...this.attached];
@@ -222,21 +326,32 @@ export class ClimbSim {
     return fresh.some(Boolean) ? fresh : mask;
   }
 
+  /**
+   * Layout (OBS_DIM = 15 + 13K): [0:12] limb holds rel. to COM / REACH; [12:12+3K] candidate rel. pos / REACH;
+   * K qualities; 3K normals; K LH-dyno flags; K RH-dyno flags; 4K move difficulties D (limb * K + slot);
+   * E; steps / MAX_STEPS; COM height fraction. Empty (-1) slots are all zeros.
+   */
   observation(): Float32Array {
     const com = this.com();
-    const cand = this.candidates(com);
+    const { kind, cand, diff } = this.movesFor(this.attached);
     const o = new Float32Array(OBS_DIM);
     this.attached.forEach((h, l) => {
       if (h < 0) return;
       for (let c = 0; c < 3; c++) o[l * 3 + c] = (this.holds[h].position[c] - com[c]) / REACH;
     });
     cand.forEach((h, s) => {
+      if (h < 0) return;
       for (let c = 0; c < 3; c++) {
         o[12 + s * 3 + c] = (this.holds[h].position[c] - com[c]) / REACH;
         o[12 + 4 * K + s * 3 + c] = this.holds[h].normal[c];
       }
       o[12 + 3 * K + s] = this.holds[h].quality;
+      o[12 + 7 * K + s] = kind[s] === 2 ? 1 : 0;
+      o[12 + 8 * K + s] = kind[K + s] === 2 ? 1 : 0;
+      for (let l = 0; l < LIMBS; l++) o[12 + 9 * K + l * K + s] = diff[l * K + s];
     });
+    o[12 + 13 * K] = this.energy;
+    o[13 + 13 * K] = this.steps / MAX_STEPS;
     o[OBS_DIM - 1] = (com[1] - this.baseY) / Math.max(this.topY - this.baseY, 1e-6);
     return o;
   }
@@ -244,31 +359,56 @@ export class ClimbSim {
   step(action: number): StepResult {
     this.steps += 1;
     const truncated = this.steps >= MAX_STEPS;
-    if (!Number.isInteger(action) || action < 0 || action >= N_ACTIONS || !this.maskFor(this.attached)[action]) {
+    const { mask, kind, cand, diff } = this.movesFor(this.attached);
+    if (!Number.isInteger(action) || action < 0 || action >= N_ACTIONS || !mask[action]) {
       return { reward: spec.invalid_penalty, terminated: false, truncated, event: 'invalid' };
     }
     const limb = Math.floor(action / K);
     const slot = action % K;
+    const target = cand[slot];
+    const isDyno = kind[action] === 2;
     const com = this.com();
-    const target = this.candidates(com)[slot];
 
     const remaining = this.attached.filter((i, l) => l !== limb && i >= 0);
-    const meanQ = remaining.length ? remaining.reduce((s, i) => s + this.holds[i].quality, 0) / remaining.length : 0;
-    const pFall = spec.fall_base * (1 - meanQ) + (remaining.length < 3 ? spec.fall_unstable : 0);
-    if (this.rng() < pFall) return { reward: spec.fall_penalty, terminated: true, truncated: false, event: 'fall' };
+    const qMin = remaining.length ? Math.min(...remaining.map((i) => this.holds[i].quality)) : 0;
+    const dMove = diff[action];
+    const tired = 1 - this.energy;
+    let pFall = spec.fall_scale * Math.pow(1 - qMin, spec.fall_exp);
+    pFall = pFall + spec.fail_diff * dMove * (1 + spec.fatigue_gain * tired);
+    pFall = pFall + spec.fatigue_fall * (tired * tired);
+    pFall = pFall + (remaining.length < 3 ? spec.fall_unstable : 0);
+    if (this.rng() < pFall) return { reward: spec.fall_penalty, terminated: true, truncated: false, event: 'fall' }; // draw 1 (always)
+    if (isDyno) {
+      const qT = this.holds[target].quality;
+      const pFail = spec.dyno_fail_base + spec.dyno_fail_poor * ((1 - qT) * (1 - qT));
+      if (this.rng() < pFail) return { reward: spec.fall_penalty, terminated: true, truncated: false, event: 'dyno_fail' }; // draw 2 (dynos only)
+    }
+
+    const cost = isDyno
+      ? spec.energy_dyno_base + spec.energy_dyno_diff * dMove
+      : spec.energy_move_base + spec.energy_move_diff * dMove;
+    const e = this.energy - cost;
+    if (e <= 0) {
+      this.energy = 0;
+      return { reward: spec.fall_penalty, terminated: true, truncated: false, event: 'pumped' };
+    }
 
     const oldY = com[1];
     this.attached[limb] = target;
     this.visited.add(this.attached.join(','));
+    const a = this.attached;
+    const meanQ =
+      (this.holds[a[0]].quality + this.holds[a[1]].quality + this.holds[a[2]].quality + this.holds[a[3]].quality) / 4;
+    this.energy = Math.min(1, Math.max(0, e + spec.energy_regen * meanQ));
     const newY = this.com()[1];
     const reward = spec.height_reward * (newY - oldY);
     if (newY >= this.topY - spec.topout_margin) {
       return { reward: reward + spec.topout_bonus, terminated: true, truncated: false, event: 'topout' };
     }
-    if (!this.maskFor(this.attached).some(Boolean)) {
+    if (!this.movesFor(this.attached).mask.some(Boolean)) {
       return { reward: spec.fall_penalty, terminated: true, truncated: false, event: 'stuck' };
     }
-    return { reward, terminated: false, truncated, event: 'move' };
+    return { reward, terminated: false, truncated, event: isDyno ? 'dyno' : 'move' };
   }
 
   /**
@@ -277,15 +417,14 @@ export class ClimbSim {
    * Only call while validMask() has a true entry (stuck ends the episode).
    */
   heuristicAction(): number {
-    const com = this.com();
-    const cand = this.candidates(com);
+    const cand = this.movesFor(this.attached).cand;
     const mask = this.validMask();
     let best = -Infinity;
     let bestA = 0;
     for (let l = 0; l < LIMBS; l++) {
       const curY = this.holds[this.attached[l]].position[1];
       cand.forEach((c, s) => {
-        if (!mask[l * K + s]) return;
+        if (c < 0 || !mask[l * K + s]) return;
         const score = this.holds[c].position[1] - curY + 0.3 * this.holds[c].quality;
         if (score > best + 1e-9) {
           best = score;

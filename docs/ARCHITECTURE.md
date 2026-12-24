@@ -26,7 +26,7 @@ A website widget: a generated 3D boulder with a small climber that has learned t
 ## Key decisions
 
 1. **The simulator sees holds, not meshes.** A boulder is a list of `(position, normal, quality)`. Meshes are only for rendering. This keeps training fast (thousands of steps/sec), and lets procedural boulders and scanned rocks share one path. Hold detection is the only place a mesh matters.
-2. **Abstract climber first, physics later.** One action moves one limb to one of the K nearest free holds, if the resulting body pose is feasible (see "Feasible moves"). A physics humanoid is a separate, optional upgrade behind the same `Policy` interface.
+2. **Abstract climber first, physics later.** One action moves one limb to one of the K candidate holds (spec v5: near, high and foot-zone slots), if the resulting body pose is feasible (see "Feasible moves"). A physics humanoid is a separate, optional upgrade behind the same `Policy` interface.
 3. **Two sims, one contract.** The browser needs to compute observations and apply moves, so the sim exists in Python (training) and TypeScript (inference). Drift is the main risk, so: constants live in `shared/sim_spec.json`, and a fixture generated from Python is replayed by a TS test. CI should fail on any mismatch.
 4. **Action masking at inference.** The model exports raw logits; the browser masks invalid moves with the per-limb `ClimbSim.validMask()` exactly as training did.
 5. **ONNX in the browser.** No server, no GPU, nothing to host except static files. onnxruntime-web is lazy-loaded only when a model URL is given.
@@ -39,8 +39,8 @@ A website widget: a generated 3D boulder with a small climber that has learned t
 |---|---|---|---|
 | Sim constants + obs/action layout (versioned) | `shared/sim_spec.json` | you | `sim.py`, `ClimbSim.ts` |
 | Boulder JSON | `shared/boulder.schema.json` | `boulder.py`, `bake_boulders.py`, `ingest_meshes.py` | `ClimbSim.ts`, `dataset.py` |
-| Policy file | `climber.onnx` (`obs[B,69] -> logits[B,32]`) + `climber.meta.json` | `export_onnx.py` | `policy.ts` |
-| Parity fixture | `shared/fixtures/parity_v4.json` | `make_parity_fixture.py` | `pytest`, `vitest` |
+| Policy file | `climber.onnx` (`obs[B,327] -> logits[B,96]`) + `climber.meta.json` | `export_onnx.py` | `policy.ts` |
+| Parity fixture | `shared/fixtures/parity_v5.json` | `make_parity_fixture.py` | `pytest`, `vitest` |
 
 ## Embedding in your website
 
@@ -70,6 +70,43 @@ The heuristic baseline keeps its scoring (height gain + 0.3 * quality) but only 
 Spec v3 changes move semantics (per-limb mask, `stuck`), so **v2 models are invalid**; `policy.ts` already rejects a model whose `spec_version` differs and falls back to the heuristic.
 
 Spec v4 moves that anti-revisit rule into `valid_mask` itself: a move back to a pose already visited this episode is masked unless every feasible move is a revisit. The heuristic is then plain greedy over the mask (same choices as before, val success unchanged at 0.755), and the trained policy, which has no memory, gets the same protection. The first v3 model (1M steps) showed why: deterministic play revisited poses 11,800 times over 200 val climbs and topped out 31.5%, versus 70.0% when sampling. `step()` still accepts any feasible move. **v3 models are invalid.**
+
+## Dynamic moves (spec v5)
+
+**v4 models are invalid** (obs 69 -> 327, actions 32 -> 96, new move semantics); `policy.ts` rejects them by `spec_version`. Goal of v5: a task where planning beats greedy play (energy, risk, dynos), plus bodies that look right (extended legs, feet below the hips).
+
+**Candidates (K = 24 slots = `k_near` 8 + `k_far` 8 + `k_foot` 8; n_actions = 4 x 24 = 96).**
+- Slots 0..7: the 8 free holds nearest the COM. `reach` is **no longer a filter** (v5 owner request: "legs can be extended"): per-limb anchor feasibility alone decides static reach. `reach` stays in the spec only as the figure scale (H = reach * `h_per_reach` = 0.4545, so Skeleton is unchanged) and as the unit that observation positions are divided by.
+- Slots 8..15: the 8 highest free holds (largest y, ties by index, stable) within `dyno_reach_com` (0.45) of the COM that are not in slots 0..7.
+- Slots 16..23 (foot zone): the 8 free holds nearest the point `COM - up * (hip_down + foot_zone_leg_frac * (thigh + shin)) * H` (`foot_zone_leg_frac` 0.75, roughly where a naturally extended foot lands), not in any earlier slot, ties by index.
+- Empty slots hold hold-index **-1** (sentinel): every move into them is masked, and their observation features are all zero.
+
+**Static vs dyno.** Let d = distance from the moving limb's anchor *in the current pose* to the target and `static_max` = the limb's bend-limited max extension.
+- STATIC: d <= `static_max` and the resulting pose is feasible.
+- DYNO (hands only): d > `static_max`, d <= `dyno_reach_factor` (1.6) * `static_max`, and the resulting pose is feasible. Feet never dyno.
+- Feasible = v3 rules + the **foot rule**: for LF and RF, `(foot_hold - hip_anchor) . up <= -foot_below_hip * H` (`body.foot_below_hip` = 0.12, half a thigh, about midway between hip and knee), everywhere feasibility is used: valid moves, the reset pose and the stuck check.
+- Revisit masking is unchanged from v4.
+
+**Move difficulty D in [0, 1].** r = d / static_max, steep = max(0, -n_target.y). D = clip(`diff_w_reach` r^2 + `diff_w_hold` (1 - q_target) + `diff_w_steep` steep, 0, 1) with weights 0.5 / 0.3 / 0.2; D = 1 for a dyno. D is reported for every (limb, slot) that has a candidate, also for moves that are not allowed.
+
+**Energy E in [0, 1]** (`sim.energy` / `ClimbSim.energy`, 1.0 at reset).
+- cost = `energy_move_base` + `energy_move_diff` * D for a static move; `energy_dyno_base` + `energy_dyno_diff` * D for a dyno.
+- After a successful move: E = clamp(E - cost + `energy_regen` * mean q of the 4 attached holds, 0, 1).
+- If E - cost <= 0: event `pumped`, reward `fall_penalty`, terminated, E = 0, the pose is unchanged.
+
+**Fall probability** (E = energy before the move, tired = 1 - E, q_min = minimum quality of the 3 holds that stay attached):
+`p_fall = fall_scale * (1 - q_min)^fall_exp + fail_diff * D * (1 + fatigue_gain * tired) + fatigue_fall * tired^2 + fall_unstable` (the last term only if fewer than 3 holds remain, which never happens in practice). `fall_base` is removed. The same move is up to 1 + `fatigue_gain` = 3x riskier at E = 0, so risk rises over a climb and with hard moves.
+Dyno landing: after surviving the fall check, a dyno fails with `dyno_fail_base` + `dyno_fail_poor` * (1 - q_target)^2 (event `dyno_fail`).
+
+**rng draw order in `step()`** (parity depends on it): an invalid or masked action draws nothing. Otherwise draw 1 = fall check `rng() < p_fall` (always drawn); draw 2 = landing check (only for dynos, only if draw 1 did not fall). Then pumped check, move applied, regen, topout, stuck. Events: `move | dyno | fall | dyno_fail | pumped | stuck | topout | invalid`.
+
+**Observation (OBS_DIM = 15 + 13K = 327).** `[0:12]` limb holds relative to the COM / reach; `[12:12+3K]` candidate relative positions / reach; K qualities; 3K normals; K LH-dyno flags then K RH-dyno flags (1 if that hand's move to the slot is an allowed dyno); 4K move difficulties D (index limb * K + slot; 96 values, kept because the policy needs the per-limb cost of each slot, a compact alternative would be D per hand plus the min over the feet); E; steps / `max_steps`; COM height fraction (last). Empty slots are zeros.
+
+**Reset.** The v1-v4 start group (seed + 3 nearest holds) is too compact for the foot rule, so the start is now: for each seed hold in ascending height, feet = the seed and its nearest hold, hands = the two holds nearest (excluding the feet) to the point `start_hand_rise` (0.7) * H straight above the seed; the 4 swap variants are tried; first feasible pose with a valid move wins.
+
+**Heuristic** is unchanged (greedy over `valid_mask`, score dy + 0.3 q); it dynos whenever a dyno scores best, which is the myopic baseline.
+
+**Known issue with the starting values (not retuned).** With `foot_below_hip` 0.12 the pose graph of a boulder is tiny: a BFS over poses from the start reaches only about 240 poses and a mean max height of 33% of the boulder (1 of 20 boulders reaches the top), versus about 4,000+ poses and 10 of 20 tops at 0.06. The foot rule alone cuts valid moves per state from 12.7 to 2.7, so the heuristic stalls near the bottom and, with the starting energy numbers, ends `pumped` (about 96% with randomness off). Heuristic top-out is therefore about 0% in v5 with the starting values; `test_heuristic_topout_rate_with_energy_on_and_randomness_off` is an xfail until the owner picks a lower `foot_below_hip` (0.03 to 0.06 helps most), denser holds, or cheaper energy. Extended legs: median hip-to-foot distance is 0.67 of full extension in both v4 and v5 (the greedy score drags feet up to the foot-rule limit).
 
 ## Rendering: dot mode and the climber figure
 
