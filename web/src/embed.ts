@@ -11,6 +11,8 @@ export { DOT_STYLE, type DotStyle } from './scene/dots';
 
 /** Length of the rigid fall animation before the climb resets (skipped under prefers-reduced-motion). */
 const FALL_MS = 1100;
+/** Containers narrower than this start with the controls panel collapsed. */
+const NARROW_PANEL_PX = 560;
 /** Sim events that end with the climber coming off the wall. */
 const FALL_EVENTS = new Set(['fall', 'stuck', 'dyno_fail', 'pumped']);
 
@@ -136,17 +138,22 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
   }
 
   if (opts.showControls !== false) {
-    const panel = document.createElement('div');
+    // A <details> so narrow (phone) containers start collapsed and keep the boulder visible.
+    const panel = document.createElement('details');
     panel.className = 'bc-panel';
+    panel.open = (container.clientWidth || 640) >= NARROW_PANEL_PX;
     panel.innerHTML = `
-      <button data-a="new">New boulder</button>
-      <button data-a="restart">Restart climb</button>
-      <button data-a="pause">Pause</button>
-      <button data-a="style">${scene.getStyle() === 'dots' ? 'Solid view' : 'Dot view'}</button>
-      <label>Roughness <input data-p="roughness" type="range" min="0" max="0.8" step="0.05" value="${params.roughness}"></label>
-      <label>Elongation <input data-p="elongation" type="range" min="0.7" max="1.6" step="0.05" value="${params.elongation}"></label>
-      <div class="bc-status"></div>
-      <div class="bc-result" hidden></div>`;
+      <summary>Controls</summary>
+      <div class="bc-panel-body">
+        <button data-a="new">New boulder</button>
+        <button data-a="restart">Restart climb</button>
+        <button data-a="pause">Pause</button>
+        <button data-a="style">${scene.getStyle() === 'dots' ? 'Solid view' : 'Dot view'}</button>
+        <label>Roughness <input data-p="roughness" type="range" min="0" max="0.8" step="0.05" value="${params.roughness}"></label>
+        <label>Elongation <input data-p="elongation" type="range" min="0.7" max="1.6" step="0.05" value="${params.elongation}"></label>
+        <div class="bc-status"></div>
+        <div class="bc-result" hidden></div>
+      </div>`;
     container.appendChild(panel);
     status = panel.querySelector('.bc-status') as HTMLElement;
     panel.addEventListener('click', (e) => {
