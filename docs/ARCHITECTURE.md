@@ -94,10 +94,10 @@ Everything is a round dot on a flat background. Density carries the shading, not
 | Background | none | `#14161a` | n/a | flat fill |
 | Boulder | 16,000 (8,000 when container < 700 px wide) | `#d0dae6` | 0.013 | area-weighted surface samples kept with p = 0.08 + 0.92 * max(0, n·L), L = normalize(0.5, 0.8, 0.35); lifted 0.004 along the normal |
 | Climber | 800, fixed seed | `#ffa94d` | 0.010 | same hue and size for every part and both sides |
-| Ground | 7,000 | `#59606b` | 0.011 | uniform in a radius-4 disc around the boulder, kept with p = exp(-(r/1.8)^2), skipping the boulder footprint |
+| Ground | 3,500 | `#59606b` | 0.011 | only where the rock meets the ground: a band up to 0.35 beyond the boulder footprint, kept with p = exp(-(s/0.15)^2), s = distance past the footprint edge |
 | Hold marks | floor(remaining / holds), at most 20, dropped if < 2 | `#f4f8fc` | 0.013 | disc on the hold's tangent plane, radius 0.035 * (1.2 - 0.8 q): better holds give tighter clusters |
 
-- Hard budget is 25,000 points (`HARD_POINT_CAP`). `dotBudget()` clamps any override. "Remaining" for hold marks is what the wide layout leaves (25,000 - 16,000 - 7,000 - 800 = 1,200), so 470 holds get 2 dots each, and narrow screens don't get more.
+- Hard budget is 25,000 points (`HARD_POINT_CAP`). `dotBudget()` clamps any override. "Remaining" for hold marks is what the wide layout leaves (25,000 - 16,000 - 3,500 - 800 = 4,700), so 470 holds get 10 dots each, and narrow screens don't get more.
 - A depth-only copy of the rock mesh (`colorWrite: false`, polygon offset, drawn first) hides far-side dots. No lines, meshes or outlines are visible in dot mode.
 - Rock, ground and hold dots are seeded from the boulder seed (mulberry32): same seed gives the same dots, with no shimmer. There is no `Math.random()` in rendering.
 
@@ -111,8 +111,8 @@ H = `reach / 0.55`, with `reach` taken from `shared/sim_spec.json` (spec v3: rea
 | Torso | 0.30 long (pelvis to neck), radius 0.09; neck 0.15 above the COM | COM (`sim.com()`) is the torso center |
 | Shoulders | 0.15 above the COM, 0.115 either side | fixed on torso |
 | Hips | 0.15 below the COM, 0.075 either side | fixed on torso |
-| Arm | upper 0.20 + forearm 0.20 | elbow bends 10° to 170° toward down + outward |
-| Leg | thigh 0.24 + shin 0.24 | knee bends 10° to 170° toward outward + away from the rock |
+| Arm | upper 0.20 + forearm 0.20 | elbow bends 10° to 170° toward back off the wall, outward and down (never in line with a reach, so it cannot flip) |
+| Leg | thigh 0.24 + shin 0.24 | knee bends 10° to 170° turned out, slightly up and toward the wall (never backward, never into the rock) |
 
 - **Bones are fixed.** Every bone stays within 1e-6 of the table on every frame (tested over 500 frames of a heuristic climb, including falls).
 - **Reach.** A limb reaches by bending, never by lengthening. Full extension is the 10° bend (0.9962 × the limb length). Since spec v3 the sim only allows poses where every limb can reach its hold, so after easing settles every limb sits exactly on its hold (tested). The point-straight-at-it fallback only shows while easing, or for a pose set by hand.
