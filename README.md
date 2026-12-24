@@ -71,6 +71,17 @@ python -m climb.export_onnx --model runs/my-run/model.zip --out ../web/public/mo
 
 Train with the laptop plugged in: Windows Modern Standby pauses long runs on battery.
 
+Publish the exported model to the Hugging Face Hub (needs `pip install -e ".[publish]"` and a write token via
+`hf auth login`):
+
+```bash
+python scripts/publish_hf.py --repo <user>/boulder-climber
+```
+
+It uploads `climber.onnx`, `climber.meta.json` and a generated model card. Point the widget at
+`https://huggingface.co/<user>/boulder-climber/resolve/main/climber.onnx`, or set `VITE_MODEL_URL` to that
+URL for the dev page.
+
 ## Embed it
 
 ```html
