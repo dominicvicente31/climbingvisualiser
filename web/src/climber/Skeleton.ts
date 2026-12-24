@@ -293,9 +293,13 @@ export class Skeleton {
     const away = scale(fwd, -1);
     LIMB_DEFS.forEach((L, i) => {
       const side = scale(right, L.side);
-      // elbows: down and outward; knees: outward and away from the rock
-      const pole = L.arm ? add(scale(up, -1), side) : add(side, away);
-      const fallback = L.arm ? side : away;
+      // Bend directions are chosen so they can never line up with a reach (that is what flips a joint):
+      // holds lie on the wall in front, so elbows point back off the wall (plus out and down), and
+      // knees turn out (plus a little up and toward the wall) — never backward, never into the rock.
+      const pole = L.arm
+        ? add(away, add(scale(side, 0.5), scale(up, -0.5)))
+        : add(side, add(scale(up, 0.3), scale(fwd, 0.3)));
+      const fallback = L.arm ? away : side;
       const r = solveTwoBone(
         this.joint(L.root),
         c.eff[i],

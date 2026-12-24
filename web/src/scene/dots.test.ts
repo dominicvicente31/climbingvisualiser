@@ -9,7 +9,7 @@ function rockAndGround(seed: number) {
   const g = b.geometry;
   const surf = { positions: g.getAttribute('position').array, normals: g.getAttribute('normal').array, index: g.index?.array };
   const rock = sampleSurfaceDots(surf, 4000, seed ^ 0x5eed, DOT_STYLE.light, DOT_STYLE.rockFloor, DOT_STYLE.rockLift);
-  const ground = sampleGroundDots(2000, seed + 0x9a0d, DOT_STYLE.groundRadius, DOT_STYLE.groundFalloff, [0, 0], { cx: 0, cz: 0, rx: 0.8, rz: 0.8 });
+  const ground = sampleGroundDots(2000, seed + 0x9a0d, DOT_STYLE.groundRadius, DOT_STYLE.groundFalloff, { cx: 0, cz: 0, rx: 0.8, rz: 0.8 });
   return { b, rock, ground };
 }
 
@@ -41,11 +41,11 @@ describe('dot sampling', () => {
     expect(lit).toBeGreaterThan(dark * 1.5);
   });
 
-  it('ground dots stay within the radius and outside the footprint', () => {
+  it('ground dots only cover a band around where the rock meets the ground', () => {
     const { ground } = rockAndGround(3);
     for (let i = 0; i < ground.length; i += 3) {
       const r = Math.hypot(ground[i], ground[i + 2]);
-      expect(r).toBeLessThanOrEqual(DOT_STYLE.groundRadius + 1e-6);
+      expect(r).toBeLessThanOrEqual(0.8 + DOT_STYLE.groundRadius + 1e-6);
       expect(r).toBeGreaterThanOrEqual(0.8 - 1e-6);
     }
   });
@@ -66,9 +66,9 @@ describe('point budget', () => {
   it('uses 16k rock dots on wide containers and 8k on narrow ones', () => {
     expect(dotBudget(1200, 470).rock).toBe(16_000);
     expect(dotBudget(500, 470).rock).toBe(8_000);
-    expect(dotBudget(1200, 470).holdsEach).toBe(2); // 1,200 left / 470 holds
+    expect(dotBudget(1200, 470).holdsEach).toBe(10); // 4,700 left / 470 holds
     expect(dotBudget(1200, 60).holdsEach).toBe(20); // capped at holdDotsMax
-    expect(dotBudget(500, 470).holdsEach).toBe(2); // narrow screens don't get more hold dots
+    expect(dotBudget(500, 470).holdsEach).toBe(10); // narrow screens don't get more hold dots
   });
 
   it('the dot arrays actually built for a real boulder sum to <= 25,000', () => {
@@ -77,7 +77,7 @@ describe('point budget', () => {
     const g = b.geometry;
     const surf = { positions: g.getAttribute('position').array, normals: g.getAttribute('normal').array, index: g.index?.array };
     const rock = sampleSurfaceDots(surf, bud.rock, 1, DOT_STYLE.light, DOT_STYLE.rockFloor);
-    const ground = sampleGroundDots(bud.ground, 2, DOT_STYLE.groundRadius, DOT_STYLE.groundFalloff);
+    const ground = sampleGroundDots(bud.ground, 2, DOT_STYLE.groundRadius, DOT_STYLE.groundFalloff, { cx: 0, cz: 0, rx: 0.8, rz: 0.8 });
     const holds = sampleHoldDots(b.holds, bud.holdsEach, 3, DOT_STYLE.holdSpread);
     const climber = buildClimberDots(DOT_STYLE.climberCount, figureHeight());
     const total = (rock.length + ground.length + holds.length) / 3 + climber.count;

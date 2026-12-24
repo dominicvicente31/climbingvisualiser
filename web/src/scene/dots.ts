@@ -22,8 +22,9 @@ export interface DotStyle {
   groundColor: string;
   groundSize: number;
   groundCount: number;
+  /** how far (world units) the ground extends beyond the boulder's footprint: only where rock meets ground */
   groundRadius: number;
-  /** keep probability = exp(-(r / groundFalloff)^2) */
+  /** keep probability = exp(-(s / groundFalloff)^2), s = distance beyond the footprint edge */
   groundFalloff: number;
   /** hold marks: small brighter clusters of rock-hued dots. holdDotsMax = 0 disables them. */
   holdColor: string;
@@ -53,9 +54,9 @@ export const DOT_STYLE: DotStyle = {
   climberCount: 800,
   groundColor: '#59606b',
   groundSize: 0.011,
-  groundCount: 7_000,
-  groundRadius: 4,
-  groundFalloff: 1.8,
+  groundCount: 3_500,
+  groundRadius: 0.35,
+  groundFalloff: 0.15,
   holdColor: '#f4f8fc',
   holdSize: 0.013,
   holdDotsMax: 20,
@@ -178,16 +179,16 @@ export interface Footprint {
 }
 
 /**
- * Ground dots on y = `y` within `radius` of (cx, cz), kept with probability exp(-(r / falloff)^2)
- * so the ground fades out. Points inside `footprint` are skipped (they'd be under the rock).
+ * Ground dots on y = `y` in a band around the boulder's `footprint`: only the ground the rock stands on.
+ * A dot sits `s` in [0, margin] beyond the footprint edge and is kept with probability
+ * exp(-(s / falloff)^2), so the band fades out a short way from the rock.
  */
 export function sampleGroundDots(
   count: number,
   seed: number,
-  radius: number,
+  margin: number,
   falloff: number,
-  center: [number, number] = [0, 0],
-  footprint?: Footprint,
+  footprint: Footprint,
   y = 0.002,
 ): Float32Array {
   const rng = mulberry32(seed);
@@ -195,15 +196,11 @@ export function sampleGroundDots(
   let kept = 0;
   const maxTries = count * 400;
   for (let tries = 0; kept < count && tries < maxTries; tries++) {
-    const r = radius * Math.sqrt(rng());
+    const s = margin * rng();
     const a = rng() * Math.PI * 2;
-    const keep = Math.exp(-((r / falloff) ** 2));
-    if (rng() >= keep) continue;
-    const x = center[0] + r * Math.cos(a), z = center[1] + r * Math.sin(a);
-    if (footprint) {
-      const ex = (x - footprint.cx) / footprint.rx, ez = (z - footprint.cz) / footprint.rz;
-      if (ex * ex + ez * ez < 1) continue;
-    }
+    if (rng() >= Math.exp(-((s / falloff) ** 2))) continue;
+    const x = footprint.cx + (footprint.rx + s) * Math.cos(a);
+    const z = footprint.cz + (footprint.rz + s) * Math.sin(a);
     out[kept * 3] = x;
     out[kept * 3 + 1] = y;
     out[kept * 3 + 2] = z;

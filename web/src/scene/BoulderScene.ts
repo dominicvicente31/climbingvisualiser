@@ -74,7 +74,11 @@ export class BoulderScene {
     const sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
     sun.position.set(3, 5, 2);
     this.scene.add(sun);
-    this.ground = new THREE.Mesh(new THREE.CircleGeometry(6, 48), new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 1 }));
+    // unit disc, scaled per boulder to its footprint plus groundRadius; edge fades via alphaMap
+    this.ground = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 64),
+      new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 1, transparent: true, depthWrite: false }),
+    );
     this.ground.rotation.x = -Math.PI / 2;
     this.solidGroup.add(this.ground);
 
@@ -143,7 +147,20 @@ export class BoulderScene {
     this.center.set((bb.min.x + bb.max.x) / 2, (bb.max.y - bb.min.y) * 0.45, (bb.min.z + bb.max.z) / 2);
     this.controls.target.copy(this.center);
     this.frameNext = true;
+    this.fitGround(bb);
     this.buildDots();
+  }
+
+  /** Solid-mode ground covers only where the rock meets it: the footprint plus groundRadius, fading out. */
+  private fitGround(bb: THREE.Box3): void {
+    const margin = this.dotStyle.groundRadius;
+    const rx = 0.85 * (bb.max.x - bb.min.x) / 2, rz = 0.85 * (bb.max.z - bb.min.z) / 2;
+    this.ground.position.set((bb.min.x + bb.max.x) / 2, 0, (bb.min.z + bb.max.z) / 2);
+    this.ground.scale.set(rx + margin, rz + margin, 1); // disc is rotated flat: local y is world z
+    const mat = this.ground.material as THREE.MeshStandardMaterial;
+    mat.alphaMap?.dispose();
+    mat.alphaMap = radialFade(Math.min(rx / (rx + margin), rz / (rz + margin)));
+    mat.needsUpdate = true;
   }
 
   /** (Re)sample rock, ground and hold dots for the current boulder and container width. Seeded: no shimmer. */
@@ -170,7 +187,7 @@ export class BoulderScene {
     );
     const bb = g.boundingBox!;
     const cx = (bb.min.x + bb.max.x) / 2, cz = (bb.min.z + bb.max.z) / 2;
-    const groundPts = sampleGroundDots(budget.ground, (seed + 0x9a0d) >>> 0, s.groundRadius, s.groundFalloff, [cx, cz], {
+    const groundPts = sampleGroundDots(budget.ground, (seed + 0x9a0d) >>> 0, s.groundRadius, s.groundFalloff, {
       cx,
       cz,
       rx: 0.85 * (bb.max.x - bb.min.x) / 2,
@@ -258,6 +275,7 @@ export class BoulderScene {
     (this.holdMarkers?.material as THREE.Material | undefined)?.dispose();
     this.holdMarkers?.dispose();
     this.ground.geometry.dispose();
+    (this.ground.material as THREE.MeshStandardMaterial).alphaMap?.dispose();
     (this.ground.material as THREE.Material).dispose();
     [this.rockMat, this.depthMat, this.rockDotMat, this.groundDotMat, this.holdDotMat].forEach((m) => m.dispose());
     this.rig.dispose();
@@ -265,4 +283,19 @@ export class BoulderScene {
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
   }
+}
+
+/** Alpha texture for the ground disc: opaque out to `inner` (0..1 of the radius), then fading to clear at the rim. */
+function radialFade(inner: number): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, '#fff');
+  g.addColorStop(inner, '#fff');
+  g.addColorStop(1, '#000');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  return new THREE.CanvasTexture(canvas);
 }
