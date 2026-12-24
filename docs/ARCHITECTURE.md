@@ -148,6 +148,14 @@ Rendering never contains sim logic: `ClimbSim -> BoulderScene.syncClimber -> Cli
 
 `mountBoulderClimber(el, { style: 'dots' | 'solid', dots: Partial<DotStyle> })`. `'dots'` is the default; a "Solid view / Dot view" button in the panel toggles at runtime.
 
+**Embed options** (all optional, additive): `modelUrl`, `seed`, `showControls` (true), `stepMs` (450), `style` ('dots'), `dots`, `showEnergy` (true), `showReach` (true), `difficulty` ('easy' | 'normal' | 'hard', default 'normal'). The handle stays `{ newBoulder, restart, dispose }`.
+
+**Reach arcs** (`showReach`). Before each move, for 250 ms × stepMs / 450 (at most 80% of stepMs), the scene rings every hold that some action in `sim.validMask()` moves a limb onto, and marks the chosen target brighter and larger. `agent/reach.ts` `reachTargets(sim, action)` maps the mask onto `sim.candidates(sim.com())` using ClimbSim's public API only; `scene/ReachMarks.ts` just draws the holds it is given. Dot mode: rings of 6 climber-orange dots (`reachColor`), the chosen ring 10 pale dots (`reachChosenColor`), 1.35× wider; the worst case (one ring per candidate slot, 148 points) is reserved in `dotBudget()` so the 25,000 cap holds (470 holds now get 9 hold dots each instead of 10). Solid mode: flat rings on the hold's tangent plane. Rings grow in and spin slowly; under `prefers-reduced-motion` they appear at full size with no animation.
+
+**Difficulty** (`difficulty`, panel Easy / Normal / Hard). `new ClimbSim(holds, rng, { fallScale })` multiplies the five fall terms (`fall_scale`, `fail_diff`, `fatigue_fall`, `dyno_fail_base`, `dyno_fail_poor`) by 0.5 / 1 / 1.6. The default 1 is bit-identical to the spec (x × 1 is exact; the parity fixture replays unchanged, and a test replays it again with `fallScale: 1`); `fallScale: 0` never falls (tested with every rng draw 0). This is a web-only display knob: `sim.py` has no such option, and **the model was trained on Normal**, so Easy and Hard show it outside its training distribution. Changing the level restarts the climb; the status line names the active level.
+
+**Compare** (panel button, shown only when an ONNX policy loaded). Replays one boulder twice with the same fall dice: a fresh `ClimbSim` seeded `mulberry32(seed + 12345)` for the heuristic, then another with the same seed for the trained policy. Before playing, both climbs are simulated off-screen on the current boulder and up to 5 following seeds (at most 2.5 s); the first boulder where the trained climber tops out and the heuristic does not is used, else the current one. A label shows who is climbing and each outcome ("Heuristic: fell at move 14", "Trained: topped out in 31 moves"). New boulder, Restart, difficulty, sliders and `dispose()` cancel it through a generation counter that drops any pending step; all policy calls go through one queue because an onnxruntime session must not run concurrently.
+
 ### DOT_STYLE
 
 Everything is a round dot on a flat background. Density carries the shading, not brightness. The climber is a separate cloud with a different hue.
@@ -158,9 +166,10 @@ Everything is a round dot on a flat background. Density carries the shading, not
 | Boulder | 16,000 (8,000 when container < 700 px wide) | `#d0dae6` | 0.013 | area-weighted surface samples kept with p = 0.08 + 0.92 * max(0, n·L), L = normalize(0.5, 0.8, 0.35); lifted 0.004 along the normal |
 | Climber | 800, fixed seed | `#ffa94d` | 0.010 | same hue and size for every part and both sides |
 | Ground | 3,500 | `#59606b` | 0.011 | only where the rock meets the ground: a band up to 0.35 beyond the boulder footprint, kept with p = exp(-(s/0.15)^2), s = distance past the footprint edge |
+| Reach rings | up to 148 (reserved) | `#ffa94d`, chosen `#ffe8cc` | 0.011 (chosen 1.3×) | 6 dots per reachable hold on a 0.032 circle in its tangent plane, chosen 10 dots, 1.35× wider; shown only just before a move |
 | Hold marks | floor(remaining / holds), at most 20, dropped if < 2 | `#f4f8fc` | 0.013 | disc on the hold's tangent plane, radius 0.035 * (1.2 - 0.8 q): better holds give tighter clusters |
 
-- Hard budget is 25,000 points (`HARD_POINT_CAP`). `dotBudget()` clamps any override. "Remaining" for hold marks is what the wide layout leaves (25,000 - 16,000 - 3,500 - 800 = 4,700), so 470 holds get 10 dots each, and narrow screens don't get more.
+- Hard budget is 25,000 points (`HARD_POINT_CAP`). `dotBudget()` clamps any override. "Remaining" for hold marks is what the wide layout leaves (25,000 - 16,000 - 3,500 - 800 - 148 reach reserve = 4,552), so 470 holds get 9 dots each, and narrow screens don't get more.
 - A depth-only copy of the rock mesh (`colorWrite: false`, polygon offset, drawn first) hides far-side dots. No lines, meshes or outlines are visible in dot mode.
 - Rock, ground and hold dots are seeded from the boulder seed (mulberry32): same seed gives the same dots, with no shimmer. There is no `Math.random()` in rendering.
 
