@@ -187,6 +187,15 @@ function anchorsFor(com: Vec3, up: Vec3, right: Vec3): [Vec3, Vec3, Vec3, Vec3] 
   ];
 }
 
+export interface ClimbSimOptions {
+  /**
+   * Multiplies every fall term (fall_scale, fail_diff, fatigue_fall, dyno_fail_base, dyno_fail_poor).
+   * Default 1 = the spec exactly (what models are trained on); x * 1 is exact, so behaviour is bit-identical.
+   * Web-only difficulty knob: training/climb/sim.py has no equivalent and always runs at 1.
+   */
+  fallScale?: number;
+}
+
 export class ClimbSim {
   attached: number[] = [-1, -1, -1, -1];
   steps = 0;
@@ -199,7 +208,21 @@ export class ClimbSim {
   private maskCache?: { key: string; moves: Moves };
   private frameCache = new Map<string, BodyFrame>();
 
-  constructor(readonly holds: Hold[], private rng: Rng) {
+  /** Fall-term multiplier this sim was built with (1 = spec). */
+  readonly fallScale: number;
+  private readonly fallK: { scale: number; diff: number; fatigue: number; dynoBase: number; dynoPoor: number };
+
+  constructor(readonly holds: Hold[], private rng: Rng, opts: ClimbSimOptions = {}) {
+    const fs = opts.fallScale ?? 1;
+    if (!(fs >= 0) || !Number.isFinite(fs)) throw new Error('fallScale must be a finite number >= 0');
+    this.fallScale = fs;
+    this.fallK = {
+      scale: spec.fall_scale * fs,
+      diff: spec.fail_diff * fs,
+      fatigue: spec.fatigue_fall * fs,
+      dynoBase: spec.dyno_fail_base * fs,
+      dynoPoor: spec.dyno_fail_poor * fs,
+    };
     if (holds.length < K_NEAR + LIMBS) throw new Error('need at least K_NEAR + LIMBS holds');
     const ys = holds.map((h) => h.position[1]);
     this.baseY = Math.min(...ys);
@@ -413,14 +436,15 @@ export class ClimbSim {
     const qMin = remaining.length ? Math.min(...remaining.map((i) => this.holds[i].quality)) : 0;
     const dMove = diff[action];
     const tired = 1 - this.energy;
-    let pFall = spec.fall_scale * Math.pow(1 - qMin, spec.fall_exp);
-    pFall = pFall + spec.fail_diff * dMove * (1 + spec.fatigue_gain * tired);
-    pFall = pFall + spec.fatigue_fall * (tired * tired);
+    const fk = this.fallK;
+    let pFall = fk.scale * Math.pow(1 - qMin, spec.fall_exp);
+    pFall = pFall + fk.diff * dMove * (1 + spec.fatigue_gain * tired);
+    pFall = pFall + fk.fatigue * (tired * tired);
     pFall = pFall + (remaining.length < 3 ? spec.fall_unstable : 0);
     if (this.rng() < pFall) return { reward: spec.fall_penalty, terminated: true, truncated: false, event: 'fall' }; // draw 1 (always)
     if (isDyno) {
       const qT = this.holds[target].quality;
-      const pFail = spec.dyno_fail_base + spec.dyno_fail_poor * ((1 - qT) * (1 - qT));
+      const pFail = this.fallK.dynoBase + this.fallK.dynoPoor * ((1 - qT) * (1 - qT));
       if (this.rng() < pFail) return { reward: spec.fall_penalty, terminated: true, truncated: false, event: 'dyno_fail' }; // draw 2 (dynos only)
     }
 

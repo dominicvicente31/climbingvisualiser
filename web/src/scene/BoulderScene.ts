@@ -5,6 +5,7 @@ import { J } from '../climber/Skeleton';
 import type { GeneratedBoulder } from '../boulder/generator';
 import type { ClimbSim, Vec3 } from '../sim/ClimbSim';
 import { createDotMaterial, makePoints, type ViewportUniform } from './dotMaterial';
+import { ReachMarks, type ReachMark } from './ReachMarks';
 import { dotBudget, resolveDotStyle, sampleGroundDots, sampleHoldDots, sampleSurfaceDots, type DotBudget, type DotStyle } from './dots';
 
 export interface BoulderSceneOptions {
@@ -16,6 +17,7 @@ export interface BoulderSceneOptions {
 /** Owns the renderer, camera, lights and meshes. Knows nothing about policies or UI. */
 export class BoulderScene {
   readonly rig: ClimberRig;
+  private reach: ReachMarks;
   readonly dotStyle: DotStyle;
   private renderer = new THREE.WebGLRenderer({ antialias: true });
   private scene = new THREE.Scene();
@@ -88,7 +90,8 @@ export class BoulderScene {
     this.holdDotMat = createDotMaterial(s.holdColor, s.holdSize, this.viewport);
 
     this.rig = new ClimberRig(s, this.viewport, opts.reducedMotion);
-    this.scene.add(this.solidGroup, this.dotGroup, this.rig.group);
+    this.reach = new ReachMarks(s, this.viewport, opts.reducedMotion);
+    this.scene.add(this.solidGroup, this.dotGroup, this.rig.group, this.reach.group);
 
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(container);
@@ -106,6 +109,7 @@ export class BoulderScene {
     this.solidGroup.visible = style === 'solid';
     this.dotGroup.visible = style === 'dots';
     this.rig.setStyle(style);
+    this.reach.setStyle(style);
   }
 
   /** Total points currently drawn in dot mode (rock + ground + holds + climber). */
@@ -114,6 +118,7 @@ export class BoulderScene {
   }
 
   setBoulder(b: GeneratedBoulder): void {
+    this.reach.clear();
     if (this.boulder && this.boulder.geometry !== b.geometry) this.boulder.geometry.dispose();
     this.boulder = b;
     if (this.rock) this.solidGroup.remove(this.rock);
@@ -233,6 +238,18 @@ export class BoulderScene {
     return out.fromArray(sk.joints, J.COM * 3).lerp(this.center, 0.5);
   }
 
+  /**
+   * Reach arcs: ring every hold in `targets` (the holds the sim's valid moves lead to), highlight `chosen`,
+   * for about `ms`. The caller decides what is reachable; the scene only draws it.
+   */
+  showReach(targets: ReachMark[], chosen: ReachMark | null, ms: number): void {
+    this.reach.show(targets, chosen, ms);
+  }
+
+  clearReach(): void {
+    this.reach.clear();
+  }
+
   /** Dyno arc for the move just synced. */
   hop(): void {
     this.rig.hop();
@@ -259,6 +276,7 @@ export class BoulderScene {
     const dt = Math.min((now - this.last) / 1000, 0.1);
     this.last = now;
     this.rig.update(dt);
+    this.reach.update(dt);
     // pan (move target and camera together) so the user's orbit angle is kept
     const desired = this.followTarget(this.tmpV);
     const k = this.reducedMotion ? 1 : 1 - Math.exp(-1.5 * dt);
@@ -284,6 +302,7 @@ export class BoulderScene {
     (this.ground.material as THREE.Material).dispose();
     [this.rockMat, this.depthMat, this.rockDotMat, this.groundDotMat, this.holdDotMat].forEach((m) => m.dispose());
     this.rig.dispose();
+    this.reach.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
