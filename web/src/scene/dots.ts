@@ -1,6 +1,10 @@
 // Dot look: one style object plus pure, seeded samplers (no Three.js, no Math.random).
 // Same boulder seed + same geometry -> same dots, every time. Tested in dots.test.ts.
 import { mulberry32 } from '../boulder/noise';
+import spec from '../../../shared/sim_spec.json';
+
+/** Most distinct holds a reach overlay can show at once: one per candidate slot (spec.k). */
+export const REACH_MAX_TARGETS: number = spec.k;
 
 export interface DotStyle {
   background: string;
@@ -33,6 +37,15 @@ export interface DotStyle {
   holdDotsMin: number;
   /** cluster radius for a quality-0 hold; quality-1 holds are tighter */
   holdSpread: number;
+  /** reach overlay: a ring of climber-hued dots around each hold the climber can move to next */
+  reachColor: string;
+  /** the chosen target's ring */
+  reachChosenColor: string;
+  reachSize: number;
+  reachRingDots: number;
+  reachChosenDots: number;
+  /** ring radius (world units); the chosen ring is 1.35x */
+  reachRadius: number;
   /** total point budget; clamped to HARD_POINT_CAP */
   maxPoints: number;
 }
@@ -62,6 +75,12 @@ export const DOT_STYLE: DotStyle = {
   holdDotsMax: 20,
   holdDotsMin: 2,
   holdSpread: 0.035,
+  reachColor: '#ffa94d',
+  reachChosenColor: '#ffe066',
+  reachSize: 0.013,
+  reachRingDots: 8,
+  reachChosenDots: 14,
+  reachRadius: 0.036,
   maxPoints: HARD_POINT_CAP,
 };
 
@@ -73,30 +92,38 @@ export interface DotBudget {
   rock: number;
   ground: number;
   climber: number;
+  /** points reserved for the reach overlay (its worst case: REACH_MAX_TARGETS rings) */
+  reach: number;
   holdsEach: number;
   holdTotal: number;
   total: number;
 }
 
+/** Worst-case reach overlay size: every candidate slot a distinct hold, one of them chosen. */
+export function reachReserve(style: DotStyle = DOT_STYLE): number {
+  return Math.max(0, style.reachRingDots) * (REACH_MAX_TARGETS - 1) + Math.max(0, style.reachChosenDots);
+}
+
 /**
  * Dot counts for a container width and hold count. Never exceeds min(maxPoints, 25,000):
- * climber first (fixed), then ground, then rock are scaled down if overrides ask for too much;
+ * climber first (fixed), then the reach overlay reserve, then ground, then rock are scaled down if overrides ask for too much;
  * hold marks get what the wide layout leaves, floor(remaining / holds), and are dropped entirely when that
  * falls below holdDotsMin (e.g. ~470 holds leave 1,200 / 470 = 2 each; more holds -> none).
  */
 export function dotBudget(widthPx: number, holdCount: number, style: DotStyle = DOT_STYLE): DotBudget {
   const cap = Math.min(style.maxPoints, HARD_POINT_CAP);
   const climber = Math.min(style.climberCount, cap);
-  const ground = Math.min(style.groundCount, cap - climber);
+  const reach = Math.min(reachReserve(style), cap - climber);
+  const ground = Math.min(style.groundCount, cap - climber - reach);
   const wanted = widthPx < style.narrowWidthPx ? style.rockCountNarrow : style.rockCount;
-  const rock = Math.max(0, Math.min(wanted, cap - climber - ground));
+  const rock = Math.max(0, Math.min(wanted, cap - climber - reach - ground));
   // hold marks are sized from the wide-layout remainder so narrow screens don't get *more* of them
-  const wideRock = Math.max(0, Math.min(style.rockCount, cap - climber - ground));
-  const remaining = cap - climber - ground - Math.max(rock, wideRock);
+  const wideRock = Math.max(0, Math.min(style.rockCount, cap - climber - reach - ground));
+  const remaining = cap - climber - reach - ground - Math.max(rock, wideRock);
   let holdsEach = holdCount > 0 ? Math.min(style.holdDotsMax, Math.floor(remaining / holdCount)) : 0;
   if (holdsEach < style.holdDotsMin) holdsEach = 0;
   const holdTotal = holdsEach * holdCount;
-  return { rock, ground, climber, holdsEach, holdTotal, total: rock + ground + climber + holdTotal };
+  return { rock, ground, climber, reach, holdsEach, holdTotal, total: rock + ground + climber + reach + holdTotal };
 }
 
 export interface SurfaceArrays {
@@ -215,19 +242,46 @@ export interface HoldLike {
   quality: number;
 }
 
+/** Two unit vectors spanning the plane perpendicular to the unit normal n. */
+function tangentBasis(n: readonly number[]): [number[], number[]] {
+  const [nx, ny, nz] = n;
+  const ref = Math.abs(ny) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  let e1 = [ref[1] * nz - ref[2] * ny, ref[2] * nx - ref[0] * nz, ref[0] * ny - ref[1] * nx];
+  const l1 = Math.hypot(e1[0], e1[1], e1[2]) || 1;
+  e1 = e1.map((c) => c / l1);
+  const e2 = [ny * e1[2] - nz * e1[1], nz * e1[0] - nx * e1[2], nx * e1[1] - ny * e1[0]];
+  return [e1, e2];
+}
+
+/**
+ * `n` evenly spaced dots on a circle of `radius` in the hold's tangent plane, lifted along its normal,
+ * written to `out` starting at dot `offset`. `phase` (radians) rotates the ring. Returns the next offset.
+ */
+export function writeRingDots(
+  h: Pick<HoldLike, 'position' | 'normal'>,
+  radius: number,
+  n: number,
+  out: Float32Array,
+  offset: number,
+  phase = 0,
+  lift = 0.008,
+): number {
+  const [e1, e2] = tangentBasis(h.normal);
+  for (let i = 0; i < n; i++) {
+    const a = phase + (i / n) * Math.PI * 2;
+    const c = radius * Math.cos(a), s = radius * Math.sin(a);
+    for (let j = 0; j < 3; j++) out[(offset + i) * 3 + j] = h.position[j] + h.normal[j] * lift + e1[j] * c + e2[j] * s;
+  }
+  return offset + n;
+}
+
 /** A small disc of dots on each hold's tangent plane; better holds are tighter clusters. */
 export function sampleHoldDots(holds: HoldLike[], perHold: number, seed: number, spread: number, lift = 0.006): Float32Array {
   const rng = mulberry32(seed);
   const out = new Float32Array(holds.length * perHold * 3);
   let k = 0;
   for (const h of holds) {
-    const [nx, ny, nz] = h.normal;
-    // tangent basis
-    const ref = Math.abs(ny) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-    let e1 = [ref[1] * nz - ref[2] * ny, ref[2] * nx - ref[0] * nz, ref[0] * ny - ref[1] * nx];
-    const l1 = Math.hypot(e1[0], e1[1], e1[2]) || 1;
-    e1 = e1.map((c) => c / l1);
-    const e2 = [ny * e1[2] - nz * e1[1], nz * e1[0] - nx * e1[2], nx * e1[1] - ny * e1[0]];
+    const [e1, e2] = tangentBasis(h.normal);
     const rad = spread * (1.2 - 0.8 * Math.min(1, Math.max(0, h.quality)));
     for (let i = 0; i < perHold; i++) {
       const r = rad * Math.sqrt(rng());

@@ -24,3 +24,14 @@
 .bc-panel[open] > summary::before { transform: rotate(90deg); }
 .bc-panel-body { display: grid; gap: 8px; margin-top: 10px; }
 @media (prefers-reduced-motion: reduce) { .bc-panel > summary::before { transition: none; } }
+.bc-panel button[hidden] { display: none; }
+.bc-panel button[data-a='compare'] { background: #5c3d1e; }
+.bc-panel button[data-a='compare']:hover { background: #7a4f24; }
+.bc-seg { display: grid; gap: 2px; }
+.bc-seg > div { display: flex; gap: 2px; }
+.bc-seg button { flex: 1; padding: 5px 8px; border-radius: 0; }
+.bc-seg button:first-child { border-radius: 6px 0 0 6px; }
+.bc-seg button:last-child { border-radius: 0 6px 6px 0; }
+.bc-seg button[aria-pressed='true'] { background: #ffa94d; color: #14161a; font-weight: 600; }
+.bc-compare { color: #ffd8a8; max-width: 220px; white-space: pre-line; line-height: 1.4; }
+.bc-panel button:focus-visible { outline: 2px solid #ffa94d; outline-offset: 1px; }

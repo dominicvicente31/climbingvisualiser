@@ -12,6 +12,7 @@ import {
   LIMB_MIN,
   N_ACTIONS,
   OBS_DIM,
+  type ClimbSimOptions,
   type Hold,
 } from './ClimbSim';
 
@@ -37,9 +38,9 @@ describe('Python <-> TypeScript sim parity', () => {
   };
 
   /** Replays an episode with the exact rng draws Python consumed. */
-  function replay(ep: Episode) {
+  function replay(ep: Episode, opts?: ClimbSimOptions) {
     let di = 0;
-    const sim = new ClimbSim(holds, () => ep.rng[di++]);
+    const sim = new ClimbSim(holds, () => ep.rng[di++], opts);
     close(sim.observation(), ep.obs[0]);
     expect(sim.validMask()).toEqual(ep.masks[0]);
     expect(Math.abs(sim.energy - ep.energies[0])).toBeLessThan(1e-9);
@@ -71,6 +72,54 @@ describe('Python <-> TypeScript sim parity', () => {
   it('pump episode: the heuristic runs out of energy (event pumped) identically', () => {
     replay(fixture.pump as unknown as Episode);
     expect(fixture.pump.events[fixture.pump.events.length - 1]).toBe('pumped');
+  });
+});
+
+describe('difficulty (fallScale, web only)', () => {
+  const holds = fixture.boulder.holds as Hold[];
+
+  it('fallScale 1 reproduces both parity episodes exactly', () => {
+    for (const ep of [fixture, fixture.pump] as unknown as Episode[]) {
+      let di = 0;
+      const sim = new ClimbSim(holds, () => ep.rng[di++], { fallScale: 1 });
+      expect(sim.fallScale).toBe(1);
+      ep.actions.forEach((a, t) => {
+        const r = sim.step(a);
+        expect(r.event).toBe(ep.events[t]);
+        expect(Math.abs(r.reward - ep.rewards[t])).toBeLessThan(1e-6);
+        expect(Math.abs(sim.energy - ep.energies[t + 1])).toBeLessThan(1e-9);
+      });
+      expect(di).toBe(ep.rng.length);
+    }
+  });
+
+  it('fallScale 0 never falls, even when every rng draw is 0', () => {
+    // with rng() = 0 any positive fall or dyno-fail probability would end the climb at once
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const g = generateBoulder({ ...DEFAULT_PARAMS, seed });
+      let sim: ClimbSim;
+      try {
+        sim = new ClimbSim(g.holds, () => 0, { fallScale: 0 });
+      } catch (e) {
+        if (e instanceof InfeasibleStartError) continue;
+        throw e;
+      }
+      for (let i = 0; i < spec.max_steps; i++) {
+        const r = sim.step(sim.heuristicAction());
+        expect(r.event).not.toBe('fall');
+        expect(r.event).not.toBe('dyno_fail');
+        if (r.terminated || r.truncated) break;
+      }
+      expect(sim.steps).toBeGreaterThan(1);
+      g.geometry.dispose();
+    }
+  });
+
+  it('the default scale does fall with rng() = 0 (control), and bad scales are rejected', () => {
+    const sim = new ClimbSim(holds, () => 0);
+    expect(sim.step(sim.heuristicAction()).event).toBe('fall');
+    expect(() => new ClimbSim(holds, () => 0, { fallScale: -1 })).toThrow();
+    expect(() => new ClimbSim(holds, () => 0, { fallScale: NaN })).toThrow();
   });
 });
 

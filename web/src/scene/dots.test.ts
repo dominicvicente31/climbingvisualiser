@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PARAMS, generateBoulder } from '../boulder/generator';
-import { DOT_STYLE, HARD_POINT_CAP, dotBudget, resolveDotStyle, sampleGroundDots, sampleHoldDots, sampleSurfaceDots } from './dots';
+import {
+  DOT_STYLE,
+  HARD_POINT_CAP,
+  REACH_MAX_TARGETS,
+  dotBudget,
+  reachReserve,
+  resolveDotStyle,
+  sampleGroundDots,
+  sampleHoldDots,
+  sampleSurfaceDots,
+  writeRingDots,
+} from './dots';
 import { buildClimberDots } from '../climber/climberDots';
 import { figureHeight } from '../climber/Skeleton';
 
@@ -59,16 +70,17 @@ describe('point budget', () => {
         for (const holds of [0, 60, 470, 600, 2000]) {
           const bud = dotBudget(w, holds, style);
           expect(bud.total).toBeLessThanOrEqual(HARD_POINT_CAP);
-          expect(bud.rock + bud.ground + bud.climber + bud.holdsEach * holds).toBe(bud.total);
+          expect(bud.rock + bud.ground + bud.climber + bud.reach + bud.holdsEach * holds).toBe(bud.total);
         }
   });
 
   it('uses 16k rock dots on wide containers and 8k on narrow ones', () => {
     expect(dotBudget(1200, 470).rock).toBe(16_000);
     expect(dotBudget(500, 470).rock).toBe(8_000);
-    expect(dotBudget(1200, 470).holdsEach).toBe(10); // 4,700 left / 470 holds
+    expect(dotBudget(1200, 470).reach).toBe(198); // 23 rings of 8 + the chosen ring of 14
+    expect(dotBudget(1200, 470).holdsEach).toBe(9); // (4,700 - 198) left / 470 holds
     expect(dotBudget(1200, 60).holdsEach).toBe(20); // capped at holdDotsMax
-    expect(dotBudget(500, 470).holdsEach).toBe(10); // narrow screens don't get more hold dots
+    expect(dotBudget(500, 470).holdsEach).toBe(9); // narrow screens don't get more hold dots
   });
 
   it('the dot arrays actually built for a real boulder sum to <= 25,000', () => {
@@ -80,8 +92,26 @@ describe('point budget', () => {
     const ground = sampleGroundDots(bud.ground, 2, DOT_STYLE.groundRadius, DOT_STYLE.groundFalloff, { cx: 0, cz: 0, rx: 0.8, rz: 0.8 });
     const holds = sampleHoldDots(b.holds, bud.holdsEach, 3, DOT_STYLE.holdSpread);
     const climber = buildClimberDots(DOT_STYLE.climberCount, figureHeight());
-    const total = (rock.length + ground.length + holds.length) / 3 + climber.count;
+    const total = (rock.length + ground.length + holds.length) / 3 + climber.count + bud.reach;
     expect(total).toBe(bud.total);
     expect(total).toBeLessThanOrEqual(HARD_POINT_CAP);
+  });
+});
+
+describe('reach rings', () => {
+  it('writes n dots on a circle of the given radius in the hold tangent plane, lifted along the normal', () => {
+    const h = { position: [0.1, 0.5, -0.2] as [number, number, number], normal: [0, 0.6, 0.8] as [number, number, number] };
+    const out = new Float32Array(8 * 3);
+    expect(writeRingDots(h, 0.03, 8, out, 0, 0, 0.01)).toBe(8);
+    for (let i = 0; i < 8; i++) {
+      const d = [0, 1, 2].map((j) => out[i * 3 + j] - h.position[j] - h.normal[j] * 0.01);
+      expect(Math.hypot(...d)).toBeCloseTo(0.03, 6);
+      expect(d[0] * h.normal[0] + d[1] * h.normal[1] + d[2] * h.normal[2]).toBeCloseTo(0, 6);
+    }
+  });
+
+  it('the reserve covers one ring per candidate slot', () => {
+    expect(reachReserve()).toBe(DOT_STYLE.reachRingDots * (REACH_MAX_TARGETS - 1) + DOT_STYLE.reachChosenDots);
+    expect(reachReserve(resolveDotStyle({ reachRingDots: 0, reachChosenDots: 0 }))).toBe(0);
   });
 });
