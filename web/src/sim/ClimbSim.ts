@@ -40,6 +40,11 @@ const FOOT_BELOW_HIP = BODY.foot_below_hip * FIGURE_H;
 /** Foot-zone point = COM - up * FOOT_ZONE_DROP. */
 const FOOT_ZONE_DROP = (BODY.hip_down + spec.foot_zone_leg_frac * (BODY.thigh + BODY.shin)) * FIGURE_H;
 const START_HAND_RISE = spec.start_hand_rise * FIGURE_H;
+/** Torso posture grid (units of H along the frame's up axis), fixed iteration order, integer steps. */
+const POSTURE_KMIN = Math.round(BODY.posture_min / BODY.posture_step);
+const POSTURE_N = Math.round((BODY.posture_max - BODY.posture_min) / BODY.posture_step) + 1;
+const POSTURE_GRID: number[] = Array.from({ length: POSTURE_N }, (_, k) => (POSTURE_KMIN + k) * BODY.posture_step);
+const POSTURE_TARGET = BODY.posture_target;
 
 const extent = (a: number, b: number, bendDeg: number) =>
   Math.sqrt(a * a + b * b + 2 * a * b * Math.cos((bendDeg * Math.PI) / 180));
@@ -69,6 +74,8 @@ export interface BodyFrame {
   up: Vec3;
   right: Vec3;
   anchors: [Vec3, Vec3, Vec3, Vec3];
+  /** False when no posture offset on the grid gives a feasible pose (frame is then at offset 0). */
+  feasible: boolean;
 }
 
 /** Cached move table for one pose (see ClimbSim.movesFor). */
@@ -118,7 +125,7 @@ export function computeBodyFrame(holds: Hold[], attached: number[]): BodyFrame {
   }
   const ln = Math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
   const u: Vec3 = ln > 1e-6 ? [n[0] / ln, n[1] / ln, n[2] / ln] : WORLD_UP;
-  const com: Vec3 = [p[0] + u[0] * BODY_OFFSET, p[1] + u[1] * BODY_OFFSET, p[2] + u[2] * BODY_OFFSET];
+  const com0: Vec3 = [p[0] + u[0] * BODY_OFFSET, p[1] + u[1] * BODY_OFFSET, p[2] + u[2] * BODY_OFFSET];
   // face the rock; up = world up projected on the tangent plane, blended toward world up on
   // near-horizontal surfaces so the head stays above the hips
   const nn = norm3(n, [0, 0, 1]);
@@ -134,17 +141,50 @@ export function computeBodyFrame(holds: Hold[], attached: number[]): BodyFrame {
     fwd[2] * up[0] - fwd[0] * up[2],
     fwd[0] * up[1] - fwd[1] * up[0],
   ];
+  // Torso posture solve: com = base_com + up * tp * H for tp on POSTURE_GRID (fixed order). Among the tp
+  // whose pose is feasible (limb extension / min fold, foot rule, no crossing) pick the one minimising
+  // sum_l (d_l / LIMB_MAX_l - posture_target)^2; ties: smaller |tp|, then lower tp. None feasible =>
+  // infeasible pose, frame at tp = 0. Mirrors ClimbSim._frame_ok in sim.py exactly.
+  let best: { cost: number; abs: number; tp: number; com: Vec3; anchors: [Vec3, Vec3, Vec3, Vec3] } | null = null;
+  for (const tp of POSTURE_GRID) {
+    const off = tp * FIGURE_H;
+    const c: Vec3 = [com0[0] + up[0] * off, com0[1] + up[1] * off, com0[2] + up[2] * off];
+    const anchors = anchorsFor(c, up, right);
+    let cost = 0;
+    let ok = true;
+    const rc: number[] = [];
+    for (let l = 0; l < LIMBS; l++) {
+      const pp = holds[attached[l]].position;
+      const a = anchors[l];
+      const dx = pp[0] - a[0], dy = pp[1] - a[1], dz = pp[2] - a[2];
+      const d2 = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (d2 > LIMB_MAX[l] + spec.feas_eps || d2 < LIMB_MIN[l] - spec.feas_eps) { ok = false; break; }
+      if (l >= 2 && dx * up[0] + dy * up[1] + dz * up[2] > -FOOT_BELOW_HIP + spec.feas_eps) { ok = false; break; }
+      const e = d2 / LIMB_MAX[l] - POSTURE_TARGET;
+      cost = cost + e * e;
+      rc.push((pp[0] - c[0]) * right[0] + (pp[1] - c[1]) * right[1] + (pp[2] - c[2]) * right[2]);
+    }
+    if (!ok || !(rc[0] <= rc[1] + spec.cross_tol && rc[2] <= rc[3] + spec.cross_tol)) continue;
+    const ab = Math.abs(tp);
+    if (best === null || cost < best.cost || (cost === best.cost && (ab < best.abs || (ab === best.abs && tp < best.tp)))) {
+      best = { cost, abs: ab, tp, com: c, anchors };
+    }
+  }
+  if (best === null) return { com: com0, fwd, up, right, anchors: anchorsFor(com0, up, right), feasible: false };
+  return { com: best.com, fwd, up, right, anchors: best.anchors, feasible: true };
+}
+
+function anchorsFor(com: Vec3, up: Vec3, right: Vec3): [Vec3, Vec3, Vec3, Vec3] {
   const sh = BODY.shoulder_up * FIGURE_H, sw = BODY.shoulder_half * FIGURE_H;
   const hd = BODY.hip_down * FIGURE_H, hw = BODY.hip_half * FIGURE_H;
   const neck: Vec3 = [com[0] + up[0] * sh, com[1] + up[1] * sh, com[2] + up[2] * sh];
   const pel: Vec3 = [com[0] - up[0] * hd, com[1] - up[1] * hd, com[2] - up[2] * hd];
-  const anchors: [Vec3, Vec3, Vec3, Vec3] = [
+  return [
     [neck[0] - right[0] * sw, neck[1] - right[1] * sw, neck[2] - right[2] * sw],
     [neck[0] + right[0] * sw, neck[1] + right[1] * sw, neck[2] + right[2] * sw],
     [pel[0] - right[0] * hw, pel[1] - right[1] * hw, pel[2] - right[2] * hw],
     [pel[0] + right[0] * hw, pel[1] + right[1] * hw, pel[2] + right[2] * hw],
   ];
-  return { com, fwd, up, right, anchors };
 }
 
 export class ClimbSim {
@@ -157,6 +197,7 @@ export class ClimbSim {
   /** Energy E in [0, 1]; 1 at reset. */
   energy = 1.0;
   private maskCache?: { key: string; moves: Moves };
+  private frameCache = new Map<string, BodyFrame>();
 
   constructor(readonly holds: Hold[], private rng: Rng) {
     if (holds.length < K_NEAR + LIMBS) throw new Error('need at least K_NEAR + LIMBS holds');
@@ -168,23 +209,22 @@ export class ClimbSim {
 
   /** Torso frame for `attached` (default: current). Single definition shared by sim and Skeleton. */
   bodyFrame(attached: number[] = this.attached): BodyFrame {
-    return computeBodyFrame(this.holds, attached);
+    const key = attached.join(',');
+    let f = this.frameCache.get(key);
+    if (!f) {
+      f = computeBodyFrame(this.holds, attached);
+      if (this.frameCache.size > 20000) this.frameCache.clear();
+      this.frameCache.set(key, f);
+    }
+    return f;
   }
 
-  /** Every limb within [min_fold, max_ext] of its anchor, and no hand/foot crossing. */
+  /**
+   * Some torso posture offset makes the pose feasible: every limb within [min_fold, max_ext] of its
+   * anchor, feet at least FOOT_BELOW_HIP below their hip anchor along `up`, no hand/foot crossing.
+   */
   poseFeasible(attached: number[]): boolean {
-    const f = this.bodyFrame(attached);
-    const rc: number[] = [];
-    for (let l = 0; l < LIMBS; l++) {
-      const p = this.holds[attached[l]].position;
-      const a = f.anchors[l];
-      const dx = p[0] - a[0], dy = p[1] - a[1], dz = p[2] - a[2];
-      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      if (d > LIMB_MAX[l] + spec.feas_eps || d < LIMB_MIN[l] - spec.feas_eps) return false;
-      if (l >= 2 && dx * f.up[0] + dy * f.up[1] + dz * f.up[2] > -FOOT_BELOW_HIP + spec.feas_eps) return false;
-      rc.push((p[0] - f.com[0]) * f.right[0] + (p[1] - f.com[1]) * f.right[1] + (p[2] - f.com[2]) * f.right[2]);
-    }
-    return rc[0] <= rc[1] + spec.cross_tol && rc[2] <= rc[3] + spec.cross_tol;
+    return this.bodyFrame(attached).feasible;
   }
 
   /**

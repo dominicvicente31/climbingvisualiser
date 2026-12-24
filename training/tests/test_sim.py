@@ -184,7 +184,6 @@ def test_observation_layout_energy_steps_and_sentinels():
         assert len(set(c for c in cand if c >= 0)) == len([c for c in cand if c >= 0]), "a hold appears in two slots"
 
 
-@pytest.mark.xfail(strict=False, reason="v5 defaults: heuristic with fall/dyno_fail randomness OFF but energy ON tops out < 50%; see docs/ARCHITECTURE.md")
 def test_heuristic_topout_rate_with_energy_on_and_randomness_off():
     wins = n = 0
     for seed, s in _climbs(20):

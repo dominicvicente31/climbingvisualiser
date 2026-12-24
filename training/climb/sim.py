@@ -78,6 +78,13 @@ H: float = REACH * BODY["h_per_reach"]  # figure height
 FOOT_BELOW_HIP: float = BODY["foot_below_hip"] * H  # feet must be at least this far below the hip anchor
 # foot-zone point = COM - up * FOOT_ZONE_DROP: hip drop + foot_zone_leg_frac of a full (thigh + shin) leg
 FOOT_ZONE_DROP: float = (BODY["hip_down"] + SPEC["foot_zone_leg_frac"] * (BODY["thigh"] + BODY["shin"])) * H
+# torso posture grid: t in units of H along the frame's up axis, fixed iteration order (integer steps)
+_KMIN = int(round(BODY["posture_min"] / BODY["posture_step"]))
+_KN = int(round((BODY["posture_max"] - BODY["posture_min"]) / BODY["posture_step"])) + 1
+POSTURE_GRID: list[float] = [(_KMIN + k) * BODY["posture_step"] for k in range(_KN)]
+POSTURE_TARGET: float = BODY["posture_target"]
+_SH, _SW = BODY["shoulder_up"] * H, BODY["shoulder_half"] * H
+_HD, _HW = BODY["hip_down"] * H, BODY["hip_half"] * H
 START_HAND_RISE: float = SPEC["start_hand_rise"] * H  # reset: hands are picked this far above the foot seed
 
 
@@ -127,12 +134,13 @@ class ClimbSim:
         self.visited: set[tuple[int, ...]] = set()  # poses reached this episode (heuristic anti-cycling only)
         self.energy = 1.0  # E in [0, 1]
         self._mask_cache: tuple | None = None
+        self._frame_cache: dict = {}
         self.reset()
 
     # ---- body ----------------------------------------------------------------
-    def _frame(self, att):
-        """(com, fwd, up, right, anchors) as tuples. anchors = left shoulder, right shoulder,
-        left hip, right hip (= limb order LH, RH, LF, RF)."""
+    def _base_frame(self, att):
+        """(base_com, fwd, up, right): orientation plus the un-postured COM (mean of the holds +
+        normal * body_offset)."""
         pl, nl = self._pl, self._nl
         idx = [i for i in att if i >= 0]
         m = len(idx)
@@ -156,17 +164,73 @@ class ClimbSim:
             fwd[2] * up[0] - fwd[0] * up[2],
             fwd[0] * up[1] - fwd[1] * up[0],
         )
-        sh, sw = BODY["shoulder_up"] * H, BODY["shoulder_half"] * H
-        hd, hw = BODY["hip_down"] * H, BODY["hip_half"] * H
+        return com, fwd, up, right
+
+    @staticmethod
+    def _anchors(com, up, right):
+        sh, sw = _SH, _SW
+        hd, hw = _HD, _HW
         neck = (com[0] + up[0] * sh, com[1] + up[1] * sh, com[2] + up[2] * sh)
         pel = (com[0] - up[0] * hd, com[1] - up[1] * hd, com[2] - up[2] * hd)
-        anchors = (
+        return (
             (neck[0] - right[0] * sw, neck[1] - right[1] * sw, neck[2] - right[2] * sw),
             (neck[0] + right[0] * sw, neck[1] + right[1] * sw, neck[2] + right[2] * sw),
             (pel[0] - right[0] * hw, pel[1] - right[1] * hw, pel[2] - right[2] * hw),
             (pel[0] + right[0] * hw, pel[1] + right[1] * hw, pel[2] + right[2] * hw),
         )
-        return com, fwd, up, right, anchors
+
+    def _frame_ok(self, att):
+        """((com, fwd, up, right, anchors), feasible). Torso posture solve: com = base_com + up * t * H
+        for t on POSTURE_GRID (fixed order). Among the t whose pose is feasible (every limb within
+        [min_fold, max_ext] of its anchor, foot rule, no hand/foot crossing) pick the one minimising
+        sum_l (d_l / LIMB_MAX_l - POSTURE_TARGET)^2; ties: smaller |t|, then lower t. If none is
+        feasible the pose is infeasible and the frame is the t = 0 frame. Cached per attached tuple."""
+        key = tuple(att)
+        hit = self._frame_cache.get(key)
+        if hit is not None:
+            return hit
+        com0, fwd, up, right = self._base_frame(att)
+        pl = self._pl
+        best = None  # (cost, |t|, t, com, anchors)
+        for t in POSTURE_GRID:
+            sh = t * H
+            com = (com0[0] + up[0] * sh, com0[1] + up[1] * sh, com0[2] + up[2] * sh)
+            anchors = self._anchors(com, up, right)
+            cost = 0.0
+            ok = True
+            rc = []
+            for l in range(LIMBS):
+                p, a = pl[att[l]], anchors[l]
+                dx, dy, dz = p[0] - a[0], p[1] - a[1], p[2] - a[2]
+                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+                if dist > LIMB_MAX[l] + FEAS_EPS or dist < LIMB_MIN[l] - FEAS_EPS:
+                    ok = False
+                    break
+                if l >= 2 and dx * up[0] + dy * up[1] + dz * up[2] > -FOOT_BELOW_HIP + FEAS_EPS:
+                    ok = False
+                    break
+                e = dist / LIMB_MAX[l] - POSTURE_TARGET
+                cost = cost + e * e
+                rc.append((p[0] - com[0]) * right[0] + (p[1] - com[1]) * right[1] + (p[2] - com[2]) * right[2])
+            if not ok or not (rc[0] <= rc[1] + CROSS_TOL and rc[2] <= rc[3] + CROSS_TOL):
+                continue
+            cand = (cost, abs(t), t)
+            if best is None or cand < best[0]:
+                best = (cand, com, anchors)
+        if best is None:
+            com = com0
+            res = ((com, fwd, up, right, self._anchors(com, up, right)), False)
+        else:
+            res = ((best[1], fwd, up, right, best[2]), True)
+        if len(self._frame_cache) > 20000:
+            self._frame_cache.clear()
+        self._frame_cache[key] = res
+        return res
+
+    def _frame(self, att):
+        """(com, fwd, up, right, anchors) as tuples. anchors = left shoulder, right shoulder,
+        left hip, right hip (= limb order LH, RH, LF, RF). The com is the postured com (see _frame_ok)."""
+        return self._frame_ok(att)[0]
 
     def body_frame(self, attached: list[int] | None = None) -> dict:
         com, fwd, up, right, anchors = self._frame(self.attached if attached is None else attached)
@@ -181,19 +245,7 @@ class ClimbSim:
     def pose_feasible(self, attached: list[int]) -> bool:
         """Every limb within [min_fold, max_ext] of its anchor, feet at least FOOT_BELOW_HIP below their
         hip anchor along `up`, and no hand/foot crossing."""
-        com, _fwd, up, right, anchors = self._frame(attached)
-        pl = self._pl
-        rc = []
-        for l in range(LIMBS):
-            p, a = pl[attached[l]], anchors[l]
-            dx, dy, dz = p[0] - a[0], p[1] - a[1], p[2] - a[2]
-            dist = math.sqrt(dx * dx + dy * dy + dz * dz)
-            if dist > LIMB_MAX[l] + FEAS_EPS or dist < LIMB_MIN[l] - FEAS_EPS:
-                return False
-            if l >= 2 and dx * up[0] + dy * up[1] + dz * up[2] > -FOOT_BELOW_HIP + FEAS_EPS:
-                return False
-            rc.append((p[0] - com[0]) * right[0] + (p[1] - com[1]) * right[1] + (p[2] - com[2]) * right[2])
-        return rc[0] <= rc[1] + CROSS_TOL and rc[2] <= rc[3] + CROSS_TOL
+        return self._frame_ok(attached)[1]
 
     # ---- state -------------------------------------------------------------
     def reset(self) -> None:

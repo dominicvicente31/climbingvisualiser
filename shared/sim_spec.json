@@ -23,12 +23,12 @@
   "fall_unstable": 0.1,
   "dyno_reach_com": 0.45,
   "dyno_reach_factor": 1.6,
-  "energy_move_base": 0.01,
-  "energy_move_diff": 0.02,
-  "energy_regen": 0.008,
+  "energy_move_base": 0.006,
+  "energy_move_diff": 0.012,
+  "energy_regen": 0.012,
   "fatigue_fall": 0.05,
-  "energy_dyno_base": 0.12,
-  "energy_dyno_diff": 0.05,
+  "energy_dyno_base": 0.04,
+  "energy_dyno_diff": 0.04,
   "diff_w_reach": 0.5,
   "diff_w_hold": 0.3,
   "diff_w_steep": 0.2,
@@ -67,6 +67,10 @@
     "bend_min_deg": 10,
     "bend_max_deg": 170,
     "horizontal_blend": 0.3,
-    "foot_below_hip": 0.12
+    "foot_below_hip": 0.12,
+    "posture_min": -0.25,
+    "posture_max": 0.25,
+    "posture_step": 0.05,
+    "posture_target": 0.85
   }
 }
