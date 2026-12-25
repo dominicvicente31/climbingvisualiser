@@ -152,7 +152,7 @@ Rendering never contains sim logic: `ClimbSim -> BoulderScene.syncClimber -> Cli
 
 `mountBoulderClimber(el, { style: 'dots' | 'solid', dots: Partial<DotStyle> })`. `'dots'` is the default; a "Solid view / Dot view" button in the panel toggles at runtime.
 
-**Embed options** (all optional, additive): `modelUrl`, `seed`, `showControls` (true), `stepMs` (450), `style` ('dots'), `dots`, `showEnergy` (true), `showReach` (true), `difficulty` ('easy' | 'normal' | 'hard', default 'normal'), `celebrate` (true). The handle stays `{ newBoulder, restart, dispose }`.
+**Embed options** (all optional, additive): `modelUrl`, `seed`, `showControls` (true), `stepMs` (450), `style` ('dots'), `dots`, `showEnergy` (true), `showReach` (false), `difficulty` ('easy' | 'normal' | 'hard', default 'normal'), `celebrate` (true). The handle stays `{ newBoulder, restart, dispose }`.
 
 **Reach arcs** (`showReach`). Before each move, for 250 ms × stepMs / 450 (at most 80% of stepMs), the scene rings every hold that some action in `sim.validMask()` moves a limb onto, and marks the chosen target brighter and larger. `agent/reach.ts` `reachTargets(sim, action)` maps the mask onto `sim.candidates(sim.com())` using ClimbSim's public API only; `scene/ReachMarks.ts` just draws the holds it is given. Dot mode: rings of 8 climber-orange dots (`reachColor`), the chosen ring 14 bright yellow dots (`reachChosenColor`), 1.35× wider; the worst case (one ring per candidate slot, 198 points) is reserved in `dotBudget()` so the 25,000 cap holds (470 holds now get 9 hold dots each instead of 10). Solid mode: flat rings on the hold's tangent plane. Rings grow in and spin slowly; under `prefers-reduced-motion` they appear at full size with no animation.
 

@@ -98,7 +98,7 @@ with `?model=local` to try a freshly exported `web/public/models/climber.onnx`, 
 ```
 
 Options include `style: 'dots' | 'solid'`, `dots` (overrides for colors, sizes and dot counts), `showReach`
-(rings on the holds the climber can reach before each move, default on), `difficulty: 'easy' | 'normal' | 'hard'`
+(rings on the holds the climber can reach before each move, default off), `difficulty: 'easy' | 'normal' | 'hard'`
 (scales fall chances by 0.5 / 1 / 1.6; the model was trained on Normal), `celebrate` (on a topout the climber mantles onto
 the summit, raises its arms and a burst goes off before the climb resets, default on), `stepMs`, `showEnergy` and `showControls`.
 Inside a scrolling page, pass `zoom: false` (the wheel scrolls the page) and `orbit: false` (touch swipes scroll the
