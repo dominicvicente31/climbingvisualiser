@@ -47,7 +47,7 @@ export interface BoulderClimberOptions {
   dots?: Partial<DotStyle>;
   /** Show the climber's energy bar (default true). */
   showEnergy?: boolean;
-  /** Before each move, ring the holds the climber could move to and mark the chosen one (default true). */
+  /** Before each move, ring the holds the climber could move to and mark the chosen one (default false). */
   showReach?: boolean;
   /** Scales every fall probability by 0.5 / 1 / 1.6 (default 'normal', which is what the model was trained on). */
   difficulty?: Difficulty;
@@ -102,7 +102,7 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
     orbit: opts.orbit,
   });
   const stepMs = opts.stepMs ?? STEP_MS;
-  const showReach = opts.showReach !== false;
+  const showReach = opts.showReach === true;
   const celebrate = opts.celebrate !== false;
   const reachMs = showReach ? Math.round(Math.min(REACH_MS * (stepMs / STEP_MS), 0.8 * stepMs)) : 0;
 
