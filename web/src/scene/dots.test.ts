@@ -10,6 +10,7 @@ import {
   sampleGroundDots,
   sampleHoldDots,
   sampleSurfaceDots,
+  sampleBurst,
   writeRingDots,
 } from './dots';
 import { buildClimberDots } from '../climber/climberDots';
@@ -70,7 +71,7 @@ describe('point budget', () => {
         for (const holds of [0, 60, 470, 600, 2000]) {
           const bud = dotBudget(w, holds, style);
           expect(bud.total).toBeLessThanOrEqual(HARD_POINT_CAP);
-          expect(bud.rock + bud.ground + bud.climber + bud.reach + bud.holdsEach * holds).toBe(bud.total);
+          expect(bud.rock + bud.ground + bud.climber + bud.reach + bud.burst + bud.holdsEach * holds).toBe(bud.total);
         }
   });
 
@@ -78,7 +79,8 @@ describe('point budget', () => {
     expect(dotBudget(1200, 470).rock).toBe(16_000);
     expect(dotBudget(500, 470).rock).toBe(8_000);
     expect(dotBudget(1200, 470).reach).toBe(198); // 23 rings of 8 + the chosen ring of 14
-    expect(dotBudget(1200, 470).holdsEach).toBe(9); // (4,700 - 198) left / 470 holds
+    expect(dotBudget(1200, 470).burst).toBe(200); // topout burst reserve
+    expect(dotBudget(1200, 470).holdsEach).toBe(9); // (4,700 - 198 - 200) left / 470 holds
     expect(dotBudget(1200, 60).holdsEach).toBe(20); // capped at holdDotsMax
     expect(dotBudget(500, 470).holdsEach).toBe(9); // narrow screens don't get more hold dots
   });
@@ -92,7 +94,7 @@ describe('point budget', () => {
     const ground = sampleGroundDots(bud.ground, 2, DOT_STYLE.groundRadius, DOT_STYLE.groundFalloff, { cx: 0, cz: 0, rx: 0.8, rz: 0.8 });
     const holds = sampleHoldDots(b.holds, bud.holdsEach, 3, DOT_STYLE.holdSpread);
     const climber = buildClimberDots(DOT_STYLE.climberCount, figureHeight());
-    const total = (rock.length + ground.length + holds.length) / 3 + climber.count + bud.reach;
+    const total = (rock.length + ground.length + holds.length) / 3 + climber.count + bud.reach + bud.burst;
     expect(total).toBe(bud.total);
     expect(total).toBeLessThanOrEqual(HARD_POINT_CAP);
   });
@@ -113,5 +115,22 @@ describe('reach rings', () => {
   it('the reserve covers one ring per candidate slot', () => {
     expect(reachReserve()).toBe(DOT_STYLE.reachRingDots * (REACH_MAX_TARGETS - 1) + DOT_STYLE.reachChosenDots);
     expect(reachReserve(resolveDotStyle({ reachRingDots: 0, reachChosenDots: 0 }))).toBe(0);
+  });
+});
+
+describe('topout burst', () => {
+  it('is seeded (same particles every time), in range, half orange / half white, and fits the budget', () => {
+    const a = sampleBurst(DOT_STYLE.burstDots), b = sampleBurst(DOT_STYLE.burstDots);
+    expect(a.count).toBe(200);
+    expect(Array.from(a.dir)).toEqual(Array.from(b.dir));
+    for (let i = 0; i < a.count; i++) {
+      expect(Math.hypot(a.dir[i * 3], a.dir[i * 3 + 1], a.dir[i * 3 + 2])).toBeCloseTo(1, 5);
+      expect(a.dir[i * 3 + 1]).toBeGreaterThan(0);
+      expect(a.life[i]).toBeGreaterThanOrEqual(0.6);
+      expect(a.life[i]).toBeLessThanOrEqual(1);
+    }
+    expect(Array.from(a.alt).reduce((s, x) => s + x, 0)).toBe(100);
+    expect(dotBudget(1200, 470, resolveDotStyle({ burstDots: 0 })).burst).toBe(0);
+    expect(dotBudget(1200, 470).total).toBeLessThanOrEqual(HARD_POINT_CAP);
   });
 });

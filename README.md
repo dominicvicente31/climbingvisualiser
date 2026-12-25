@@ -96,7 +96,8 @@ URL for the dev page.
 
 Options include `style: 'dots' | 'solid'`, `dots` (overrides for colors, sizes and dot counts), `showReach`
 (rings on the holds the climber can reach before each move, default on), `difficulty: 'easy' | 'normal' | 'hard'`
-(scales fall chances by 0.5 / 1 / 1.6; the model was trained on Normal), `stepMs`, `showEnergy` and `showControls`.
+(scales fall chances by 0.5 / 1 / 1.6; the model was trained on Normal), `celebrate` (on a topout the climber mantles onto
+the summit, raises its arms and a burst goes off before the climb resets, default on), `stepMs`, `showEnergy` and `showControls`.
 With a model loaded, the panel's Compare button replays the boulder with the same fall dice, heuristic first. Without a
 model, or with one trained on a different spec version, the widget falls back to the heuristic climber.
 In React, call `mountBoulderClimber` in `useEffect` and return the handle's `dispose` as the cleanup.

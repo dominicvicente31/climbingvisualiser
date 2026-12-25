@@ -144,15 +144,27 @@ Rendering never contains sim logic: `ClimbSim -> BoulderScene.syncClimber -> Cli
 |---|---|
 | `web/src/scene/dots.ts` | `DOT_STYLE`, `dotBudget()`, pure seeded samplers (rock surface, ground, hold marks) |
 | `web/src/scene/dotMaterial.ts` | round, world-sized point sprite shader |
-| `web/src/climber/Skeleton.ts` | pure skeleton: proportions, two-bone IK, easing, rigid falls (no Three.js) |
+| `web/src/climber/Skeleton.ts` | pure skeleton: proportions, two-bone IK, easing, rigid falls, topout sequence (no Three.js) |
+| `web/src/climber/topout.ts` | `findSummit()`: highest rock vertex near the climber (pure) |
+| `web/src/scene/TopoutBurst.ts` | topout burst: seeded dot spray (dot and solid mode) plus an expanding ring (solid mode) |
 | `web/src/climber/climberDots.ts` | 800 bone-bound climber dots (pure) |
 | `web/src/climber/ClimberViews.ts` | solid view (cylinders + spheres) and dot view |
 
 `mountBoulderClimber(el, { style: 'dots' | 'solid', dots: Partial<DotStyle> })`. `'dots'` is the default; a "Solid view / Dot view" button in the panel toggles at runtime.
 
-**Embed options** (all optional, additive): `modelUrl`, `seed`, `showControls` (true), `stepMs` (450), `style` ('dots'), `dots`, `showEnergy` (true), `showReach` (true), `difficulty` ('easy' | 'normal' | 'hard', default 'normal'). The handle stays `{ newBoulder, restart, dispose }`.
+**Embed options** (all optional, additive): `modelUrl`, `seed`, `showControls` (true), `stepMs` (450), `style` ('dots'), `dots`, `showEnergy` (true), `showReach` (true), `difficulty` ('easy' | 'normal' | 'hard', default 'normal'), `celebrate` (true). The handle stays `{ newBoulder, restart, dispose }`.
 
 **Reach arcs** (`showReach`). Before each move, for 250 ms × stepMs / 450 (at most 80% of stepMs), the scene rings every hold that some action in `sim.validMask()` moves a limb onto, and marks the chosen target brighter and larger. `agent/reach.ts` `reachTargets(sim, action)` maps the mask onto `sim.candidates(sim.com())` using ClimbSim's public API only; `scene/ReachMarks.ts` just draws the holds it is given. Dot mode: rings of 8 climber-orange dots (`reachColor`), the chosen ring 14 bright yellow dots (`reachChosenColor`), 1.35× wider; the worst case (one ring per candidate slot, 198 points) is reserved in `dotBudget()` so the 25,000 cap holds (470 holds now get 9 hold dots each instead of 10). Solid mode: flat rings on the hold's tangent plane. Rings grow in and spin slowly; under `prefers-reduced-motion` they appear at full size with no animation.
+
+**Topout sequence** (`celebrate`). When `sim.step()` returns event `'topout'`, the view plays a short celebration instead of resetting at once. It is view-only: the sim has already ended the episode and nothing feeds back into it.
+1. *Mantle* (0.7 s). `BoulderScene.topout()` finds the summit once: the highest vertex of the boulder mesh within 0.5 (horizontal distance) of the climber's COM, else the global top vertex (`findSummit`). `Skeleton.startTopout(summit, facing, durations, instant)` then drives the pose itself: the COM arcs up, then in (height eases out early, horizontal travel eases in late, plus a small lift over the lip) to a crouch over the summit; the torso uprights; the hands move onto the lip and press down; then the feet step up (left, then right, each with a lifted arc) to ±0.08 H either side of the summit.
+2. *Stand* (1.6 s). The figure rises to standing (torso up = world up), turns on the spot to face outward toward the camera (the feet pivot with it, so the legs never cross), raises the arms in a V (targets beyond reach, so the IK points each arm straight at full extension), and bounces twice at the knees. Feet are planted on the summit, ±0.08 H apart.
+3. *Burst*, when the feet land. Dot mode: 200 dots (`burstDots`, half `burstColor` orange, half `burstAltColor` white) from a fixed seed (`sampleBurst`, mulberry32, no `Math.random()`), launched upward, drag-damped with a little gravity, fading out over 0.6 to 1.0 s. They are reserved in `dotBudget()` (`burst`), so the 25,000 cap holds; 470 holds still get 9 hold dots each. Solid mode: the same spray plus a flat ring that expands over the summit and fades over 1 s.
+4. The status reads "Topped out in N moves!" (N = `sim.steps`) from the end of the mantle while the summit pose holds; after 2.5 s in total the climb resets as before.
+- Every joint is still rebuilt by `solve()` from fixed bone lengths, so bones stay within 1e-6 of the spec through the whole sequence (`topout.test.ts` drives a real heuristic topout frame by frame and also checks the feet end on the summit, the head above the hips, and the arms above the head).
+- Pause holds it (pose, burst and the reset timer). New boulder, Restart, difficulty, sliders, Compare and `dispose()` cancel it: the generation counter drops the pending reset and the next snapped sync ends the pose and clears the burst. Compare's topouts play a short version (0.4 s mantle + 0.6 s stand, 1.2 s in total).
+- Under `prefers-reduced-motion` the figure snaps straight to the final standing pose, with no burst, and holds it for the same 2.5 s.
+- `celebrate: false` restores the old behaviour (reset 1.5 s after the topout, pose unchanged).
 
 **Difficulty** (`difficulty`, panel Easy / Normal / Hard). `new ClimbSim(holds, rng, { fallScale })` multiplies the five fall terms (`fall_scale`, `fail_diff`, `fatigue_fall`, `dyno_fail_base`, `dyno_fail_poor`) by 0.5 / 1 / 1.6. The default 1 is bit-identical to the spec (x × 1 is exact; the parity fixture replays unchanged, and a test replays it again with `fallScale: 1`); `fallScale: 0` never falls (tested with every rng draw 0). This is a web-only display knob: `sim.py` has no such option, and **the model was trained on Normal**, so Easy and Hard show it outside its training distribution. Changing the level restarts the climb; the status line names the active level.
 
@@ -168,10 +180,11 @@ Everything is a round dot on a flat background. Density carries the shading, not
 | Boulder | 16,000 (8,000 when container < 700 px wide) | `#d0dae6` | 0.013 | area-weighted surface samples kept with p = 0.08 + 0.92 * max(0, n·L), L = normalize(0.5, 0.8, 0.35); lifted 0.004 along the normal |
 | Climber | 800, fixed seed | `#ffa94d` | 0.010 | same hue and size for every part and both sides |
 | Ground | 3,500 | `#59606b` | 0.011 | only where the rock meets the ground: a band up to 0.35 beyond the boulder footprint, kept with p = exp(-(s/0.15)^2), s = distance past the footprint edge |
+| Topout burst | 200 (reserved), only during a topout | `#ffa94d` / `#f4f8fc` | 0.018 | seeded spray from the summit, fades out over 0.6 to 1.0 s |
 | Reach rings | up to 198 (reserved) | `#ffa94d`, chosen `#ffe066` | 0.013 (chosen 1.3×) | 8 dots per reachable hold on a 0.036 circle in its tangent plane, chosen 14 dots, 1.35× wider; shown only just before a move |
 | Hold marks | floor(remaining / holds), at most 20, dropped if < 2 | `#f4f8fc` | 0.013 | disc on the hold's tangent plane, radius 0.035 * (1.2 - 0.8 q): better holds give tighter clusters |
 
-- Hard budget is 25,000 points (`HARD_POINT_CAP`). `dotBudget()` clamps any override. "Remaining" for hold marks is what the wide layout leaves (25,000 - 16,000 - 3,500 - 800 - 198 reach reserve = 4,502), so 470 holds get 9 dots each, and narrow screens don't get more.
+- Hard budget is 25,000 points (`HARD_POINT_CAP`). `dotBudget()` clamps any override. "Remaining" for hold marks is what the wide layout leaves (25,000 - 16,000 - 3,500 - 800 - 198 reach reserve - 200 burst reserve = 4,302), so 470 holds get 9 dots each, and narrow screens don't get more.
 - A depth-only copy of the rock mesh (`colorWrite: false`, polygon offset, drawn first) hides far-side dots. No lines, meshes or outlines are visible in dot mode.
 - Rock, ground and hold dots are seeded from the boulder seed (mulberry32): same seed gives the same dots, with no shimmer. There is no `Math.random()` in rendering.
 

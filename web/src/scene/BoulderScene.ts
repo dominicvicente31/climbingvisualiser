@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ClimberRig, type ClimberStyle } from '../climber/ClimberRig';
-import { J } from '../climber/Skeleton';
+import { J, type TopoutDurations, type V3 } from '../climber/Skeleton';
+import { findSummit } from '../climber/topout';
 import type { GeneratedBoulder } from '../boulder/generator';
 import type { ClimbSim, Vec3 } from '../sim/ClimbSim';
 import { createDotMaterial, makePoints, type ViewportUniform } from './dotMaterial';
 import { ReachMarks, type ReachMark } from './ReachMarks';
+import { TopoutBurst } from './TopoutBurst';
 import { dotBudget, resolveDotStyle, sampleGroundDots, sampleHoldDots, sampleSurfaceDots, type DotBudget, type DotStyle } from './dots';
 
 export interface BoulderSceneOptions {
@@ -18,6 +20,11 @@ export interface BoulderSceneOptions {
 export class BoulderScene {
   readonly rig: ClimberRig;
   private reach: ReachMarks;
+  private burst: TopoutBurst;
+  /** summit where the burst starts once the mantle is over */
+  private pendingBurst?: V3;
+  /** pause holds the topout celebration (pose and burst) where it is */
+  private celebrationPaused = false;
   readonly dotStyle: DotStyle;
   private renderer = new THREE.WebGLRenderer({ antialias: true });
   private scene = new THREE.Scene();
@@ -91,7 +98,8 @@ export class BoulderScene {
 
     this.rig = new ClimberRig(s, this.viewport, opts.reducedMotion);
     this.reach = new ReachMarks(s, this.viewport, opts.reducedMotion);
-    this.scene.add(this.solidGroup, this.dotGroup, this.rig.group, this.reach.group);
+    this.burst = new TopoutBurst(s, this.viewport);
+    this.scene.add(this.solidGroup, this.dotGroup, this.rig.group, this.reach.group, this.burst.group);
 
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(container);
@@ -110,6 +118,7 @@ export class BoulderScene {
     this.dotGroup.visible = style === 'dots';
     this.rig.setStyle(style);
     this.reach.setStyle(style);
+    this.burst.setStyle(style);
   }
 
   /** Total points currently drawn in dot mode (rock + ground + holds + climber). */
@@ -119,6 +128,7 @@ export class BoulderScene {
 
   setBoulder(b: GeneratedBoulder): void {
     this.reach.clear();
+    this.cancelTopout();
     if (this.boulder && this.boulder.geometry !== b.geometry) this.boulder.geometry.dispose();
     this.boulder = b;
     if (this.rock) this.solidGroup.remove(this.rock);
@@ -210,7 +220,10 @@ export class BoulderScene {
     const frame = sim.bodyFrame();
     const limbs = sim.attached.map((i) => sim.holds[i].position as Vec3);
     const normals = sim.attached.map((i) => sim.holds[i].normal as Vec3);
-    if (snap) this.rig.snap();
+    if (snap) {
+      this.rig.snap();
+      this.cancelTopout();
+    }
     this.rig.setPose(frame, limbs);
     if (this.frameNext) this.frameClimber(normals);
   }
@@ -260,6 +273,38 @@ export class BoulderScene {
     this.rig.fall();
   }
 
+  /**
+   * Topout celebration (view-only; the sim has already ended the climb). The summit is the highest
+   * rock vertex within 0.5 (horizontally) of the climber's COM, computed once here; the figure mantles
+   * onto it, turns to face the camera side and raises its arms, and the burst fires from the summit
+   * when the feet land. Under reduced motion it snaps to the standing pose with no burst. Ended by
+   * the next snapped sync (reset, new boulder, restart, difficulty, compare) or dispose().
+   */
+  topout(durations?: TopoutDurations): void {
+    const b = this.boulder;
+    if (!b) return;
+    const sk = this.rig.skeleton;
+    const summit = findSummit(b.geometry.getAttribute('position').array, sk.joint(J.COM));
+    // face outward toward the camera side (fall back to away from the boulder center)
+    let fx = this.camera.position.x - summit[0], fz = this.camera.position.z - summit[2];
+    if (Math.hypot(fx, fz) < 1e-6) {
+      fx = summit[0] - this.center.x;
+      fz = summit[2] - this.center.z;
+    }
+    this.rig.topout(summit, [fx, 0, fz], durations);
+    this.pendingBurst = this.reducedMotion || this.dotStyle.burstDots <= 0 ? undefined : summit;
+  }
+
+  /** Hold (true) or resume the topout celebration. Other animation is unaffected. */
+  pauseCelebration(paused: boolean): void {
+    this.celebrationPaused = paused;
+  }
+
+  private cancelTopout(): void {
+    this.pendingBurst = undefined;
+    this.burst.clear();
+  }
+
   private resize(): void {
     const w = this.container.clientWidth || 640;
     const h = this.container.clientHeight || 480;
@@ -275,8 +320,14 @@ export class BoulderScene {
     const now = performance.now();
     const dt = Math.min((now - this.last) / 1000, 0.1);
     this.last = now;
-    this.rig.update(dt);
+    const held = this.celebrationPaused && this.rig.topoutPhase !== null;
+    this.rig.update(held ? 0 : dt);
     this.reach.update(dt);
+    if (this.pendingBurst && this.rig.topoutPhase !== 'mantle') {
+      this.burst.start(this.pendingBurst);
+      this.pendingBurst = undefined;
+    }
+    this.burst.update(held ? 0 : dt);
     // pan (move target and camera together) so the user's orbit angle is kept
     const desired = this.followTarget(this.tmpV);
     const k = this.reducedMotion ? 1 : 1 - Math.exp(-1.5 * dt);
@@ -303,6 +354,7 @@ export class BoulderScene {
     [this.rockMat, this.depthMat, this.rockDotMat, this.groundDotMat, this.holdDotMat].forEach((m) => m.dispose());
     this.rig.dispose();
     this.reach.dispose();
+    this.burst.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
