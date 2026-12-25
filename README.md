@@ -15,9 +15,9 @@ exactly on a hold.
 | Viewer | Dot and solid views, fixed-length skeleton with two-bone IK, rigid falls, camera follow, `mountBoulderClimber()` embed API |
 | Simulation | Spec v5: only moves the fixed body can make, steep falls on poor holds, energy and fatigue from move difficulty, dynos, feet kept below the hips; Python and TypeScript twins checked against a shared fixture |
 | Training | A MaskablePPO climber beats the greedy heuristic on held-out demo boulders: 74.5% vs 62.0% top-out over 1,000 climbs each. The viewer shows the trained policy when `climber.onnx` is present |
-| Next | Host the model file, limb reach arcs, a difficulty slider, real rock scans (Phase 2) |
+| Next | Link from the portfolio with a short project page; real rock scans (Phase 2, later) |
 
-Phase-by-phase plan: [docs/ROADMAP.md](docs/ROADMAP.md). Training runs and results: [training/EXPERIMENTS.md](training/EXPERIMENTS.md).
+Model: [domvicente31/boulder-climber on Hugging Face](https://huggingface.co/domvicente31/boulder-climber). Phase-by-phase plan: [docs/ROADMAP.md](docs/ROADMAP.md). Training runs and results: [training/EXPERIMENTS.md](training/EXPERIMENTS.md).
 
 ## How it works
 
@@ -88,7 +88,9 @@ URL for the dev page.
 <div id="climber" style="height:520px"></div>
 <script type="module">
   import { mountBoulderClimber } from '/assets/boulder-climber.js';
-  mountBoulderClimber(document.getElementById('climber'), { modelUrl: '/models/climber.onnx' });
+  mountBoulderClimber(document.getElementById('climber'), {
+    modelUrl: 'https://huggingface.co/domvicente31/boulder-climber/resolve/main/climber.onnx',
+  });
 </script>
 ```
 
@@ -98,6 +100,10 @@ Options include `style: 'dots' | 'solid'`, `dots` (overrides for colors, sizes a
 With a model loaded, the panel's Compare button replays the boulder with the same fall dice, heuristic first. Without a
 model, or with one trained on a different spec version, the widget falls back to the heuristic climber.
 In React, call `mountBoulderClimber` in `useEffect` and return the handle's `dispose` as the cleanup.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The model on Hugging Face uses the same license.
 
 ## Rules for contributors
 
