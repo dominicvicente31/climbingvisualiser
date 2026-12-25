@@ -7,11 +7,17 @@ import { ClimbSim, InfeasibleStartError, type Hold, type StepResult } from './si
 import { mulberry32 } from './boulder/noise';
 import type { DotStyle } from './scene/dots';
 import type { ClimberStyle } from './climber/ClimberRig';
+import { TOPOUT_DURATIONS, type TopoutDurations } from './climber/Skeleton';
 
 export { DOT_STYLE, type DotStyle } from './scene/dots';
 
 /** Length of the rigid fall animation before the climb resets (skipped under prefers-reduced-motion). */
 const FALL_MS = 1100;
+/** Topout celebration: mantle + summit stand, then hold, then the climb resets (total ms). */
+const CELEBRATE_MS = 2500;
+/** Compare's topouts play a shorter celebration so the replay doesn't drag. */
+const CELEBRATE_COMPARE_MS = 1200;
+const COMPARE_TOPOUT: TopoutDurations = { mantle: 0.4, stand: 0.6 };
 /** Containers narrower than this start with the controls panel collapsed. */
 const NARROW_PANEL_PX = 560;
 /** Sim events that end with the climber coming off the wall. */
@@ -45,6 +51,8 @@ export interface BoulderClimberOptions {
   showReach?: boolean;
   /** Scales every fall probability by 0.5 / 1 / 1.6 (default 'normal', which is what the model was trained on). */
   difficulty?: Difficulty;
+  /** On a topout, play a short celebration (mantle onto the summit, arms up, burst) before resetting (default true). */
+  celebrate?: boolean;
 }
 
 export interface BoulderClimberHandle {
@@ -83,6 +91,7 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
   const scene = new BoulderScene(stage, { style: opts.style ?? 'dots', dots: opts.dots, reducedMotion });
   const stepMs = opts.stepMs ?? STEP_MS;
   const showReach = opts.showReach !== false;
+  const celebrate = opts.celebrate !== false;
   const reachMs = showReach ? Math.round(Math.min(REACH_MS * (stepMs / STEP_MS), 0.8 * stepMs)) : 0;
 
   let params: BoulderParams = { ...DEFAULT_PARAMS, seed: opts.seed ?? DEFAULT_PARAMS.seed };
@@ -207,6 +216,22 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
     if (!(r.terminated || r.truncated)) return schedule(stepMs - reachMs);
 
     const next = compare ? compareEpisodeEnded(describeOutcome(r, sim.steps)) : resetClimb;
+    if (r.event === 'topout' && celebrate) {
+      const d = compare ? COMPARE_TOPOUT : TOPOUT_DURATIONS;
+      const steps = sim.steps;
+      scene.topout(d);
+      holdThen(
+        compare ? CELEBRATE_COMPARE_MS : CELEBRATE_MS,
+        reducedMotion ? 0 : d.mantle * 1000,
+        g,
+        () => setStatus(`Topped out in ${steps} moves!`),
+        () => {
+          next();
+          schedule(700);
+        },
+      );
+      return;
+    }
     if (FALL_EVENTS.has(r.event) && !reducedMotion) {
       scene.fall(); // rigid: the whole figure tips and drops as one piece
       schedule(FALL_MS, () => {
@@ -218,6 +243,27 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
     }
     next();
     schedule(1500);
+  }
+
+  /**
+   * Pausable wait for the topout celebration: `onPose` once `poseMs` have played (the summit pose),
+   * then `done` after `totalMs`. Time spent paused does not count. Dropped when `gen` changes.
+   */
+  function holdThen(totalMs: number, poseMs: number, g: number, onPose: () => void, done: () => void): void {
+    let elapsed = 0, shown = false, last = performance.now();
+    const tick = () => {
+      if (g !== gen || disposed) return;
+      const now = performance.now();
+      if (!paused) elapsed += now - last;
+      last = now;
+      if (!shown && elapsed >= poseMs) {
+        shown = true;
+        onPose();
+      }
+      if (elapsed >= totalMs) return done();
+      schedule(Math.min(100, Math.max(16, totalMs - elapsed)), tick);
+    };
+    tick();
   }
 
   // ---- Compare -------------------------------------------------------------------------------
@@ -379,6 +425,7 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
       }
       if (a === 'pause') {
         paused = !paused;
+        scene.pauseCelebration(paused);
         el.textContent = paused ? 'Resume' : 'Pause';
       }
     });

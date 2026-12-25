@@ -46,6 +46,11 @@ export interface DotStyle {
   reachChosenDots: number;
   /** ring radius (world units); the chosen ring is 1.35x */
   reachRadius: number;
+  /** topout burst: a short seeded spray of dots from the summit, half burstColor, half burstAltColor. 0 disables it. */
+  burstDots: number;
+  burstColor: string;
+  burstAltColor: string;
+  burstSize: number;
   /** total point budget; clamped to HARD_POINT_CAP */
   maxPoints: number;
 }
@@ -81,6 +86,10 @@ export const DOT_STYLE: DotStyle = {
   reachRingDots: 8,
   reachChosenDots: 14,
   reachRadius: 0.036,
+  burstDots: 200,
+  burstColor: '#ffa94d',
+  burstAltColor: '#f4f8fc',
+  burstSize: 0.012,
   maxPoints: HARD_POINT_CAP,
 };
 
@@ -94,6 +103,8 @@ export interface DotBudget {
   climber: number;
   /** points reserved for the reach overlay (its worst case: REACH_MAX_TARGETS rings) */
   reach: number;
+  /** points reserved for the topout burst */
+  burst: number;
   holdsEach: number;
   holdTotal: number;
   total: number;
@@ -106,7 +117,7 @@ export function reachReserve(style: DotStyle = DOT_STYLE): number {
 
 /**
  * Dot counts for a container width and hold count. Never exceeds min(maxPoints, 25,000):
- * climber first (fixed), then the reach overlay reserve, then ground, then rock are scaled down if overrides ask for too much;
+ * climber first (fixed), then the reach overlay and topout burst reserves, then ground, then rock are scaled down if overrides ask for too much;
  * hold marks get what the wide layout leaves, floor(remaining / holds), and are dropped entirely when that
  * falls below holdDotsMin (e.g. ~470 holds leave 1,200 / 470 = 2 each; more holds -> none).
  */
@@ -114,16 +125,18 @@ export function dotBudget(widthPx: number, holdCount: number, style: DotStyle = 
   const cap = Math.min(style.maxPoints, HARD_POINT_CAP);
   const climber = Math.min(style.climberCount, cap);
   const reach = Math.min(reachReserve(style), cap - climber);
-  const ground = Math.min(style.groundCount, cap - climber - reach);
+  const burst = Math.min(Math.max(0, Math.floor(style.burstDots)), cap - climber - reach);
+  const fixed = climber + reach + burst;
+  const ground = Math.min(style.groundCount, cap - fixed);
   const wanted = widthPx < style.narrowWidthPx ? style.rockCountNarrow : style.rockCount;
-  const rock = Math.max(0, Math.min(wanted, cap - climber - reach - ground));
+  const rock = Math.max(0, Math.min(wanted, cap - fixed - ground));
   // hold marks are sized from the wide-layout remainder so narrow screens don't get *more* of them
-  const wideRock = Math.max(0, Math.min(style.rockCount, cap - climber - reach - ground));
-  const remaining = cap - climber - reach - ground - Math.max(rock, wideRock);
+  const wideRock = Math.max(0, Math.min(style.rockCount, cap - fixed - ground));
+  const remaining = cap - fixed - ground - Math.max(rock, wideRock);
   let holdsEach = holdCount > 0 ? Math.min(style.holdDotsMax, Math.floor(remaining / holdCount)) : 0;
   if (holdsEach < style.holdDotsMin) holdsEach = 0;
   const holdTotal = holdsEach * holdCount;
-  return { rock, ground, climber, reach, holdsEach, holdTotal, total: rock + ground + climber + reach + holdTotal };
+  return { rock, ground, climber, reach, burst, holdsEach, holdTotal, total: rock + ground + fixed + holdTotal };
 }
 
 export interface SurfaceArrays {
@@ -292,4 +305,43 @@ export function sampleHoldDots(holds: HoldLike[], perHold: number, seed: number,
     }
   }
   return out;
+}
+
+/** Fixed seed for the topout burst: the same spray on every topout. */
+export const BURST_SEED = 0xb0a57;
+
+export interface BurstParticles {
+  count: number;
+  /** unit launch direction per particle (upper hemisphere), xyz */
+  dir: Float32Array;
+  /** launch speed, world units / s */
+  speed: Float32Array;
+  /** lifetime in seconds (the particle fades out over it) */
+  life: Float32Array;
+  /** 1 = alternate color (white), 0 = main color (orange) */
+  alt: Float32Array;
+}
+
+/** Seeded topout burst: directions biased upward, speeds 0.3-0.8, lifetimes 0.6-1.0 s, alternating colors. */
+export function sampleBurst(count: number, seed = BURST_SEED): BurstParticles {
+  const rng = mulberry32(seed);
+  const n = Math.max(0, Math.floor(count));
+  const dir = new Float32Array(n * 3), speed = new Float32Array(n), life = new Float32Array(n), alt = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const y = 0.25 + 0.75 * rng();
+    const a = rng() * Math.PI * 2;
+    const r = Math.sqrt(1 - y * y);
+    dir.set([r * Math.cos(a), y, r * Math.sin(a)], i * 3);
+    speed[i] = 0.3 + 0.5 * rng();
+    life[i] = 0.6 + 0.4 * rng();
+    alt[i] = i % 2;
+  }
+  return { count: n, dir, speed, life, alt };
+}
+
+/** Burst particle offset from the origin at time t (s): drag-damped launch plus a little gravity. */
+export function burstOffset(dir: ArrayLike<number>, i: number, speed: number, t: number): [number, number, number] {
+  const k = 3.5, g = 0.35;
+  const d = (speed * (1 - Math.exp(-k * t))) / k;
+  return [dir[i * 3] * d, dir[i * 3 + 1] * d - 0.5 * g * t * t, dir[i * 3 + 2] * d];
 }
