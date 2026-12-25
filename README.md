@@ -79,7 +79,7 @@ python scripts/publish_hf.py --repo <user>/boulder-climber
 ```
 
 It uploads `climber.onnx`, `climber.meta.json` and a generated model card. Point the widget at
-`https://huggingface.co/<user>/boulder-climber/resolve/main/climber.onnx`, or set `VITE_MODEL_URL` to that
+`https://huggingface.co/<user>/boulder-climber/resolve/main/climber.onnx`. The dev page loads the hosted model by default; open it with `?model=local` to try a freshly exported `web/public/models/climber.onnx`, or set `VITE_MODEL_URL` to another
 URL for the dev page.
 
 ## Embed it
