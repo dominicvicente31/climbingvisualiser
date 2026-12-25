@@ -25,7 +25,8 @@ Each phase ends with something demoable.
 - [x] Limb reach arcs (rings on reachable holds before each move), fall animation, camera follow, dyno arc
 - [x] Difficulty setting (Easy / Normal / Hard; the model was trained on Normal), "Compare" replay: heuristic then trained climber on the same boulder and dice
 - [ ] Mobile performance (panel collapses on phones; reduced motion and lazy-loaded wasm are done)
-- [ ] Host model on Hugging Face; link from portfolio; write a short project page with the held-out results
+- [x] Host model on Hugging Face ([domvicente31/boulder-climber](https://huggingface.co/domvicente31/boulder-climber))
+- [ ] Link from portfolio; write a short project page with the held-out results
 
 ## Phase 4 (stretch): physics humanoid
 - [ ] MuJoCo humanoid + contact holds, curriculum, continuous-control policy

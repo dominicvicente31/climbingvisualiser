@@ -74,7 +74,9 @@ Heuristic baseline on VAL (1,000 episodes each): procedural 53.9% top-out (35.3 
 <div id="climber" style="height:520px"></div>
 <script type="module">
   import { mountBoulderClimber } from '/assets/boulder-climber.js';
-  mountBoulderClimber(document.getElementById('climber'), { modelUrl: '/models/climber.onnx' });
+  mountBoulderClimber(document.getElementById('climber'), {
+    modelUrl: 'https://huggingface.co/domvicente31/boulder-climber/resolve/main/climber.onnx',
+  });
 </script>
 ```
 In React/Next: call `mountBoulderClimber` in `useEffect` and return the handle's `dispose` as the cleanup. Note the lib build emits a lazy onnxruntime chunk (large); it only loads when `modelUrl` resolves, and you can self-host the `.wasm` files for production.
