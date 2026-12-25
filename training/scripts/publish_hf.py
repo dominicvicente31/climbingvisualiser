@@ -3,7 +3,7 @@
     hf auth login                     # once, with a write token from huggingface.co/settings/tokens
     python scripts/publish_hf.py --repo <user>/boulder-climber --checkpoint runs/<name> [--private] [--license mit]
 
-Uploads web/public/models/climber.onnx, climber.meta.json, a generated model card (README.md) and, with
+Uploads web/public/models/climber.onnx, climber.weights.json, climber.meta.json, a generated model card (README.md) and, with
 --checkpoint, the training checkpoint (checkpoint/model.zip + train_info.json) that the next run resumes
 from with `python -m climb.train --resume-hf <repo>`. It refuses to replace a hosted checkpoint unless the
 new run's VAL success is higher (--force overrides), so the Hub copy only ever gets better.
@@ -112,6 +112,10 @@ def main() -> None:
     meta = json.loads(meta_path.read_text())
 
     uploads = [(onnx, "climber.onnx"), (meta_path, "climber.meta.json")]
+    weights = args.models_dir / "climber.weights.json"  # what the widget actually runs (plain JS, no onnxruntime)
+    if not weights.exists():
+        raise SystemExit(f"missing {weights}: re-export with climb.export_onnx (it writes .weights.json)")
+    uploads.append((weights, "climber.weights.json"))
     if args.checkpoint:
         ckpt, info_path = args.checkpoint / "model.zip", args.checkpoint / "train_info.json"
         for p in (ckpt, info_path):

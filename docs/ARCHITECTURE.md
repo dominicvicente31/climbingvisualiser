@@ -29,7 +29,7 @@ A website widget: a generated 3D boulder with a small climber that has learned t
 2. **Abstract climber first, physics later.** One action moves one limb to one of the K candidate holds (spec v5: near, high and foot-zone slots), if the resulting body pose is feasible (see "Feasible moves"). A physics humanoid is a separate, optional upgrade behind the same `Policy` interface.
 3. **Two sims, one contract.** The browser needs to compute observations and apply moves, so the sim exists in Python (training) and TypeScript (inference). Drift is the main risk, so: constants live in `shared/sim_spec.json`, and a fixture generated from Python is replayed by a TS test. CI should fail on any mismatch.
 4. **Action masking at inference.** The model exports raw logits; the browser masks invalid moves with the per-limb `ClimbSim.validMask()` exactly as training did.
-5. **ONNX in the browser.** No server, no GPU, nothing to host except static files. onnxruntime-web is lazy-loaded only when a model URL is given.
+5. **The policy runs in plain JS.** No server, no GPU, no wasm. The actor is a small MLP (327 -> 64 tanh -> 64 tanh -> 96), so export writes its weights to `climber.weights.json` (~170 KB, float32 base64) beside `climber.onnx`, and `web/src/agent/mlp.ts` runs the forward pass directly; export checks it matches ONNX to ~5e-6 and `mlp.test.ts` checks the maths against a numpy fixture (`shared/fixtures/mlp_v1.json`, `scripts/make_mlp_fixture.py`). onnxruntime-web is only a fallback for a model published without weights; the library build loads it from jsDelivr (pinned 1.31.1, single-threaded) so `dist-lib` never bundles it.
 6. **Honest evaluation.** Held-out boulders (seed range or file-name hash) are never trained or tuned on. The headline number is held-out success rate vs the heuristic baseline.
 7. **License discipline.** Every scanned rock needs a manifest entry; the ingest script refuses anything else.
 
@@ -79,7 +79,7 @@ Heuristic baseline on VAL (1,000 episodes each): procedural 53.9% top-out (35.3 
   });
 </script>
 ```
-In React/Next: call `mountBoulderClimber` in `useEffect` and return the handle's `dispose` as the cleanup. Note the lib build emits a lazy onnxruntime chunk (large); it only loads when `modelUrl` resolves, and you can self-host the `.wasm` files for production.
+In React/Next: call `mountBoulderClimber` in `useEffect` and return the handle's `dispose` as the cleanup. The lib build is one ES module (~700 KB, ~165 KB gzipped, three.js included) plus `style.css`; it runs the model from `climber.weights.json` next to `modelUrl` and needs no wasm.
 
 ## Feasible moves (spec v3)
 
@@ -222,4 +222,4 @@ H = `reach / 0.55`, with `reach` taken from `shared/sim_spec.json` (spec v3: rea
 | RL does not beat the heuristic | Baseline is always reported; tune reward/curriculum; masking is already on |
 | Policy memorizes boulders | Seeded infinite procedural set + held-out evaluation |
 | Mesh licensing | Manifest-gated ingest, `ATTRIBUTION.md` shown on the site |
-| Large wasm payload | Lazy import, cache headers, show heuristic until model loads |
+| Large wasm payload | Avoided: the policy runs in plain JS from `climber.weights.json`; onnxruntime is a CDN-loaded fallback only |
