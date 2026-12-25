@@ -89,7 +89,7 @@ export const DOT_STYLE: DotStyle = {
   burstDots: 200,
   burstColor: '#ffa94d',
   burstAltColor: '#f4f8fc',
-  burstSize: 0.012,
+  burstSize: 0.018,
   maxPoints: HARD_POINT_CAP,
 };
 
@@ -322,7 +322,7 @@ export interface BurstParticles {
   alt: Float32Array;
 }
 
-/** Seeded topout burst: directions biased upward, speeds 0.3-0.8, lifetimes 0.6-1.0 s, alternating colors. */
+/** Seeded topout burst: directions biased upward, speeds 0.6-1.4, lifetimes 0.6-1.0 s, alternating colors. */
 export function sampleBurst(count: number, seed = BURST_SEED): BurstParticles {
   const rng = mulberry32(seed);
   const n = Math.max(0, Math.floor(count));
@@ -332,7 +332,7 @@ export function sampleBurst(count: number, seed = BURST_SEED): BurstParticles {
     const a = rng() * Math.PI * 2;
     const r = Math.sqrt(1 - y * y);
     dir.set([r * Math.cos(a), y, r * Math.sin(a)], i * 3);
-    speed[i] = 0.3 + 0.5 * rng();
+    speed[i] = 0.6 + 0.8 * rng();
     life[i] = 0.6 + 0.4 * rng();
     alt[i] = i % 2;
   }

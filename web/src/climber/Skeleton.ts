@@ -188,7 +188,7 @@ export interface TopoutDurations {
 export const TOPOUT_DURATIONS: Readonly<TopoutDurations> = { mantle: 0.7, stand: 1.6 };
 /** Feet are planted this far either side of the summit point, in H. */
 export const TOPOUT_STANCE = 0.08;
-const STAND_LEG = 0.44; // hip-to-foot height when standing, in H (legs at ~92% of full extension)
+const STAND_LEG = 0.465; // hip-to-foot height when standing, in H (legs at ~97% of full extension)
 const CROUCH_LEG = 0.26; // hip-to-foot height at the end of the mantle, in H
 const MANTLE_LIFT = 0.06; // extra COM lift clearing the lip, in H
 const HAND_PRESS_IN = 0.1; // hands press this far from the summit toward the climber's side, in H

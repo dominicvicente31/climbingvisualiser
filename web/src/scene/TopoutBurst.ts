@@ -55,7 +55,7 @@ export class TopoutBurst {
           vColor = aColor;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = aFade <= 0.0 ? 0.0 : max(1.0, (0.5 + 0.5 * aFade) * uSize * projectionMatrix[1][1] * 0.5 * uViewportH / max(-mv.z, 1e-3));
+          gl_PointSize = aFade <= 0.0 ? 0.0 : max(1.0, (0.6 + 0.4 * aFade) * uSize * projectionMatrix[1][1] * 0.5 * uViewportH / max(-mv.z, 1e-3));
         }`,
       fragmentShader: /* glsl */ `
         varying float vFade;
@@ -111,7 +111,8 @@ export class TopoutBurst {
       this.pos[i * 3] = o.x + d[0];
       this.pos[i * 3 + 1] = o.y + d[1];
       this.pos[i * 3 + 2] = o.z + d[2];
-      this.fade[i] = Math.max(0, 1 - t / p.life[i]);
+      const f = Math.min(1, t / p.life[i]);
+      this.fade[i] = 1 - f * f * f; // stays bright, then fades out quickly
     }
     const g = this.points.geometry;
     g.getAttribute('position').needsUpdate = true;
