@@ -64,23 +64,26 @@ python -m venv .venv
 .venv/Scripts/activate
 pip install -e ".[dev]"
 pytest
-python -m climb.eval --split val                      # heuristic baseline
-python -m climb.train --timesteps 1000000 --n-envs 8 --vec subproc --out runs/my-run
-python -m climb.export_onnx --model runs/my-run/model.zip --out ../web/public/models/climber.onnx
+python -m climb.eval --split val --boulders web       # heuristic baseline on the demo's boulders
+# build on the published best model (Hugging Face holds the current checkpoint)
+python -m climb.train --resume-hf domvicente31/boulder-climber --boulders web --timesteps 1000000 --n-envs 8 --vec subproc --out runs/my-run
+python -m climb.export_onnx --model runs/my-run/model.zip --out ../web/public/models/climber.onnx --heldout-json runs/my-run/heldout.json --baseline-json runs/heuristic_heldout.json
 ```
 
+`--boulders web` needs the baked demo boulders (`cd web && npm run bake:boulders`). Drop `--resume-hf` to
+train from scratch, which is required after a sim spec change: a checkpoint from another spec is refused.
 Train with the laptop plugged in: Windows Modern Standby pauses long runs on battery.
 
-Publish the exported model to the Hugging Face Hub (needs `pip install -e ".[publish]"` and a write token via
-`hf auth login`):
+Publish a better model back to the Hugging Face Hub (once: `hf auth login` with a write token):
 
 ```bash
-python scripts/publish_hf.py --repo <user>/boulder-climber
+python scripts/publish_hf.py --repo domvicente31/boulder-climber --checkpoint runs/my-run
 ```
 
-It uploads `climber.onnx`, `climber.meta.json` and a generated model card. Point the widget at
-`https://huggingface.co/<user>/boulder-climber/resolve/main/climber.onnx`. The dev page loads the hosted model by default; open it with `?model=local` to try a freshly exported `web/public/models/climber.onnx`, or set `VITE_MODEL_URL` to another
-URL for the dev page.
+It uploads `climber.onnx`, `climber.meta.json`, a generated model card and the training checkpoint, so the
+next run resumes from it. It refuses unless the run's validation success beats the hosted one (`--force`
+overrides), so the hosted model only gets better. The dev page loads the hosted model by default; open it
+with `?model=local` to try a freshly exported `web/public/models/climber.onnx`, or set `VITE_MODEL_URL`.
 
 ## Embed it
 

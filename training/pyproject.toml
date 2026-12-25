@@ -18,11 +18,11 @@ dependencies = [
   "onnxruntime",
   "trimesh",
   "tensorboard",
+  "huggingface_hub>=0.26",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest"]
-publish = ["huggingface_hub>=0.26"]
 
 [tool.setuptools]
 packages = ["climb"]

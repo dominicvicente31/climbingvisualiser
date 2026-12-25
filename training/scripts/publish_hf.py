@@ -1,9 +1,12 @@
 """Publish the exported climber model to the Hugging Face Hub.
 
     hf auth login                     # once, with a write token from huggingface.co/settings/tokens
-    python scripts/publish_hf.py --repo <user>/boulder-climber [--private] [--license mit]
+    python scripts/publish_hf.py --repo <user>/boulder-climber --checkpoint runs/<name> [--private] [--license mit]
 
-Uploads web/public/models/climber.onnx, climber.meta.json and a generated model card (README.md).
+Uploads web/public/models/climber.onnx, climber.meta.json, a generated model card (README.md) and, with
+--checkpoint, the training checkpoint (checkpoint/model.zip + train_info.json) that the next run resumes
+from with `python -m climb.train --resume-hf <repo>`. It refuses to replace a hosted checkpoint unless the
+new run's VAL success is higher (--force overrides), so the Hub copy only ever gets better.
 The browser then loads the model from
     https://huggingface.co/<user>/boulder-climber/resolve/main/climber.onnx
 (the widget fetches climber.meta.json from the same folder and rejects a model trained on another spec).
@@ -14,10 +17,21 @@ import argparse
 import json
 from pathlib import Path
 
-from huggingface_hub import HfApi
+from huggingface_hub import HfApi, hf_hub_download
+from huggingface_hub.errors import EntryNotFoundError, RepositoryNotFoundError
 
 ROOT = Path(__file__).resolve().parents[2]
 MODELS = ROOT / "web" / "public" / "models"
+CHECKPOINT, TRAIN_INFO = "checkpoint/model.zip", "checkpoint/train_info.json"  # same paths as climb/hub.py
+
+
+def hosted_val(repo: str) -> float | None:
+    """VAL success of the checkpoint currently on the Hub, or None if there is none yet."""
+    try:
+        info = json.loads(Path(hf_hub_download(repo, TRAIN_INFO, force_download=True)).read_text())
+    except (EntryNotFoundError, RepositoryNotFoundError):
+        return None
+    return info.get("val", {}).get("success_rate")
 
 
 def pct(x: float) -> str:
@@ -86,6 +100,9 @@ def main() -> None:
     ap.add_argument("--private", action="store_true")
     ap.add_argument("--license", default="mit")
     ap.add_argument("--models-dir", type=Path, default=MODELS)
+    ap.add_argument("--checkpoint", type=Path, default=None, metavar="RUN_DIR",
+                    help="runs/<name> with model.zip + train_info.json; uploaded so the next run can --resume-hf it")
+    ap.add_argument("--force", action="store_true", help="publish even if VAL success is not higher than the hosted run's")
     args = ap.parse_args()
 
     onnx, meta_path = args.models_dir / "climber.onnx", args.models_dir / "climber.meta.json"
@@ -94,11 +111,26 @@ def main() -> None:
             raise SystemExit(f"missing {p}: export a model first (python -m climb.export_onnx ...)")
     meta = json.loads(meta_path.read_text())
 
+    uploads = [(onnx, "climber.onnx"), (meta_path, "climber.meta.json")]
+    if args.checkpoint:
+        ckpt, info_path = args.checkpoint / "model.zip", args.checkpoint / "train_info.json"
+        for p in (ckpt, info_path):
+            if not p.exists():
+                raise SystemExit(f"missing {p}: train with climb.train (it writes train_info.json)")
+        info = json.loads(info_path.read_text())
+        if info.get("spec_version") != meta["spec_version"]:
+            raise SystemExit(f"checkpoint is spec v{info.get('spec_version')} but the ONNX is v{meta['spec_version']}")
+        hosted = hosted_val(args.repo)
+        new = info.get("val", {}).get("success_rate")
+        if hosted is not None and not args.force and not (new is not None and new > hosted):
+            raise SystemExit(f"not publishing: VAL success {new} does not beat the hosted model's {hosted} (--force to override)")
+        uploads += [(ckpt, CHECKPOINT), (info_path, TRAIN_INFO)]
+
     api = HfApi()
     api.create_repo(args.repo, repo_type="model", private=args.private, exist_ok=True)
     card = args.models_dir / "README.hf.md"
     card.write_text(model_card(args.repo, meta, args.license), encoding="utf-8")
-    for local, remote in ((onnx, "climber.onnx"), (meta_path, "climber.meta.json"), (card, "README.md")):
+    for local, remote in (*uploads, (card, "README.md")):
         api.upload_file(path_or_fileobj=str(local), path_in_repo=remote, repo_id=args.repo, repo_type="model")
     card.unlink()
     print(f"published: https://huggingface.co/{args.repo}")
