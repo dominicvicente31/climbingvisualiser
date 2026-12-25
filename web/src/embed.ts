@@ -1,6 +1,6 @@
 import './styles.css';
 import { DEFAULT_PARAMS, generateBoulder, type BoulderParams, type GeneratedBoulder } from './boulder/generator';
-import { HeuristicPolicy, OnnxPolicy, heldoutSummary, loadPolicy, type Policy } from './agent/policy';
+import { HeuristicPolicy, heldoutSummary, isTrainedPolicy, loadPolicy, type Policy } from './agent/policy';
 import { reachTargets } from './agent/reach';
 import { BoulderScene } from './scene/BoulderScene';
 import { ClimbSim, InfeasibleStartError, type Hold, type StepResult } from './sim/ClimbSim';
@@ -317,7 +317,7 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
 
   async function startCompare(): Promise<void> {
     const trained = policy;
-    if (!(trained instanceof OnnxPolicy)) return;
+    if (!isTrainedPolicy(trained)) return;
     cancelCompare();
     gen++; // drop the running climb; the loop stays idle while we search
     window.clearTimeout(timer);
@@ -460,13 +460,13 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
     if (disposed) return;
     policy = p;
     setStatus(statusLine());
-    const summary = p instanceof OnnxPolicy ? heldoutSummary(p.meta) : null;
+    const summary = isTrainedPolicy(p) ? heldoutSummary(p.meta) : null;
     const result = container.querySelector<HTMLElement>('.bc-result');
     if (summary && result) {
       result.textContent = summary;
       result.hidden = false;
     }
-    if (compareBtn) compareBtn.hidden = !(p instanceof OnnxPolicy);
+    if (compareBtn) compareBtn.hidden = !isTrainedPolicy(p);
     if (!compare) schedule(800);
   });
   return handle;

@@ -8,6 +8,7 @@ __pycache__/
 training/runs/
 web/public/models/*.onnx
 web/public/models/*.meta.json
+web/public/models/*.weights.json
 web/public/boulders/
 assets/rocks/raw/
 assets/rocks/baked/
