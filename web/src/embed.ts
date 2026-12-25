@@ -53,6 +53,12 @@ export interface BoulderClimberOptions {
   difficulty?: Difficulty;
   /** On a topout, play a short celebration (mantle onto the summit, arms up, burst) before resetting (default true). */
   celebrate?: boolean;
+  /** Wheel / pinch zoom (default true). Set false inside a scrolling page so the wheel scrolls the page. */
+  zoom?: boolean;
+  /** Drag to orbit the camera (default true). Set false so touch swipes over the widget scroll the page. */
+  orbit?: boolean;
+  /** Stop rendering and climbing while the widget is off-screen or the tab is hidden (default true). */
+  pauseOffscreen?: boolean;
 }
 
 export interface BoulderClimberHandle {
@@ -88,7 +94,13 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
   stage.className = 'bc-stage';
   container.appendChild(stage);
   const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const scene = new BoulderScene(stage, { style: opts.style ?? 'dots', dots: opts.dots, reducedMotion });
+  const scene = new BoulderScene(stage, {
+    style: opts.style ?? 'dots',
+    dots: opts.dots,
+    reducedMotion,
+    zoom: opts.zoom,
+    orbit: opts.orbit,
+  });
   const stepMs = opts.stepMs ?? STEP_MS;
   const showReach = opts.showReach !== false;
   const celebrate = opts.celebrate !== false;
@@ -101,7 +113,23 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
   const heuristic = new HeuristicPolicy();
   let timer: number | undefined;
   let paused = false;
+  /** off-screen or tab hidden: rendering stops and the climb waits, as if paused */
+  let hidden = false;
   let disposed = false;
+  let onScreen = true;
+  const updateHidden = () => {
+    hidden = opts.pauseOffscreen !== false && (!onScreen || document.visibilityState === 'hidden');
+    scene.setRunning(!hidden);
+  };
+  const io =
+    opts.pauseOffscreen !== false && typeof IntersectionObserver === 'function'
+      ? new IntersectionObserver((entries) => {
+          onScreen = entries.some((e) => e.isIntersecting);
+          updateHidden();
+        })
+      : null;
+  io?.observe(container);
+  document.addEventListener('visibilitychange', updateHidden);
   /** Bumped on every change that invalidates in-flight work (restart, new boulder, compare, dispose). */
   let gen = 0;
   /** Compare replay: heuristic (phase 0) then trained (phase 1) on the same boulder with the same rng seed. */
@@ -194,7 +222,7 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
   async function loop(): Promise<void> {
     if (disposed) return;
     const p = runner();
-    if (paused || !p) return schedule(300);
+    if (paused || hidden || !p) return schedule(300);
     const g = gen;
     const a = await act(p, sim);
     if (g !== gen || disposed) return;
@@ -447,6 +475,8 @@ export function mountBoulderClimber(container: HTMLElement, opts: BoulderClimber
     dispose() {
       disposed = true;
       gen++;
+      io?.disconnect();
+      document.removeEventListener('visibilitychange', updateHidden);
       compare = null;
       window.clearTimeout(timer);
       scene.dispose();

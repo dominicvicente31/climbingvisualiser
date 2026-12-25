@@ -14,6 +14,10 @@ export interface BoulderSceneOptions {
   style?: ClimberStyle;
   dots?: Partial<DotStyle>;
   reducedMotion?: boolean;
+  /** wheel / pinch zoom (default true). Off on scrolling pages so the wheel scrolls the page. */
+  zoom?: boolean;
+  /** drag to orbit the camera (default true). Off lets touch swipes scroll the page. */
+  orbit?: boolean;
 }
 
 /** Owns the renderer, camera, lights and meshes. Knows nothing about policies or UI. */
@@ -58,6 +62,7 @@ export class BoulderScene {
   private tmpV = new THREE.Vector3();
 
   private raf = 0;
+  private running = true;
   private last = performance.now();
   private ro: ResizeObserver;
 
@@ -77,6 +82,10 @@ export class BoulderScene {
     this.controls.maxPolarAngle = Math.PI * 0.49;
     this.controls.minDistance = 0.6;
     this.controls.maxDistance = 8;
+    this.controls.enableZoom = opts.zoom !== false;
+    this.controls.enabled = opts.orbit !== false;
+    // without orbit, let the browser handle touch (page scroll) instead of OrbitControls
+    if (opts.orbit === false) this.renderer.domElement.style.touchAction = 'auto';
 
     // lights only affect solid-mode meshes; dot materials are unlit
     this.scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x2a2118, 1.1));
@@ -314,6 +323,17 @@ export class BoulderScene {
     this.camera.updateProjectionMatrix();
     // crossing the narrow-width threshold changes the rock dot budget
     if (this.boulder && this.budget && dotBudget(w, this.boulder.holds.length, this.dotStyle).rock !== this.budget.rock) this.buildDots();
+  }
+
+  /** Stop or restart the render loop (e.g. while the widget is off-screen). */
+  setRunning(on: boolean): void {
+    if (on === this.running) return;
+    this.running = on;
+    cancelAnimationFrame(this.raf);
+    if (on) {
+      this.last = performance.now(); // no catch-up jump after a pause
+      this.raf = requestAnimationFrame(this.tick);
+    }
   }
 
   private tick = (): void => {
