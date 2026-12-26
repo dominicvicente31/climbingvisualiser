@@ -9,7 +9,7 @@ const RING_MAX = 0.32; // solid mode: ring radius at the end, world units
 
 /**
  * Topout burst. Pure view: the caller says where (the summit) and when. Dot mode: a seeded spray of
- * orange and white dots (their count is reserved in dotBudget) that expands and fades over ~1 s.
+ * green and white dots (their count is reserved in dotBudget) that expands and fades over ~1 s.
  * Solid mode: the same spray plus a flat ring expanding over the summit.
  */
 export class TopoutBurst {

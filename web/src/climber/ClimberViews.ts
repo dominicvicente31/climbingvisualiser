@@ -4,7 +4,7 @@ import { BONES, FIGURE, J, LIMB_DEFS, type Skeleton } from './Skeleton';
 import { buildClimberDots, poseClimberDots, type ClimberDots } from './climberDots';
 import { createDotMaterial, makePoints, type ViewportUniform } from '../scene/dotMaterial';
 
-const LIMB_COLORS = [0xff6b6b, 0xffa94d, 0x4dabf7, 0x69db7c]; // LH, RH, LF, RF (solid mode only)
+const LIMB_COLORS = [0xff6b6b, 0xffa94d, 0x4dabf7, 0xda77f2]; // LH, RH, LF, RF (solid mode only)
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 
 /** Solid mode: one cylinder per bone, spheres on joints, head sphere. Sizes from FIGURE, never stretched. */
@@ -12,7 +12,7 @@ export class ClimberSolidView {
   readonly group = new THREE.Group();
   private cyl = new THREE.CylinderGeometry(1, 1, 1, 14);
   private sph = new THREE.SphereGeometry(1, 16, 12);
-  private bodyMat = new THREE.MeshStandardMaterial({ color: 0xffa94d, roughness: 0.6 });
+  private bodyMat = new THREE.MeshStandardMaterial({ color: 0x69db7c, roughness: 0.6 });
   private skinMat = new THREE.MeshStandardMaterial({ color: 0xffd8a8, roughness: 0.6 });
   private endMats = LIMB_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 }));
   private bones: THREE.Mesh[] = [];

@@ -119,7 +119,7 @@ describe('reach rings', () => {
 });
 
 describe('topout burst', () => {
-  it('is seeded (same particles every time), in range, half orange / half white, and fits the budget', () => {
+  it('is seeded (same particles every time), in range, half green / half white, and fits the budget', () => {
     const a = sampleBurst(DOT_STYLE.burstDots), b = sampleBurst(DOT_STYLE.burstDots);
     expect(a.count).toBe(200);
     expect(Array.from(a.dir)).toEqual(Array.from(b.dir));
