@@ -4,7 +4,7 @@ A generated 3D boulder with a small climber that learns to climb it with reinfor
 embeddable widget for a personal website. Everything runs in the browser: the boulder, the climber's
 simulation and the trained policy (ONNX). There is no server.
 
-The viewer draws the scene as a cloud of dots by default (pale rock, orange climber), with a solid view one
+The viewer draws the scene as a cloud of dots by default (pale rock, green climber), with a solid view one
 click away. The climber has one fixed body: its limbs bend but never stretch, and every hand and foot lands
 exactly on a hold.
 

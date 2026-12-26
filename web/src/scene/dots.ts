@@ -67,7 +67,7 @@ export const DOT_STYLE: DotStyle = {
   rockFloor: 0.08,
   light: [0.5, 0.8, 0.35],
   rockLift: 0.004,
-  climberColor: '#ffa94d',
+  climberColor: '#69db7c',
   climberSize: 0.01,
   climberCount: 800,
   groundColor: '#59606b',
@@ -80,14 +80,14 @@ export const DOT_STYLE: DotStyle = {
   holdDotsMax: 20,
   holdDotsMin: 2,
   holdSpread: 0.035,
-  reachColor: '#ffa94d',
+  reachColor: '#69db7c',
   reachChosenColor: '#ffe066',
   reachSize: 0.013,
   reachRingDots: 8,
   reachChosenDots: 14,
   reachRadius: 0.036,
   burstDots: 200,
-  burstColor: '#ffa94d',
+  burstColor: '#69db7c',
   burstAltColor: '#f4f8fc',
   burstSize: 0.018,
   maxPoints: HARD_POINT_CAP,
@@ -318,7 +318,7 @@ export interface BurstParticles {
   speed: Float32Array;
   /** lifetime in seconds (the particle fades out over it) */
   life: Float32Array;
-  /** 1 = alternate color (white), 0 = main color (orange) */
+  /** 1 = alternate color (white), 0 = main color (green) */
   alt: Float32Array;
 }
 
