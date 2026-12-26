@@ -84,3 +84,33 @@ A task where planning pays (quality mattering more, or dead ends greedy walks in
 
 Laptop note: Windows Modern Standby on battery paused both early runs (14:56 and 16:23-16:59). Train plugged in
 with standby blocked (SetThreadExecutionState), then subproc envs are safe and ~2.5x faster.
+
+## Spec v5: dynamic moves (first model that beats the heuristic)
+
+Spec v5 adds a steep fall curve on poor holds (weakest remaining hold, cubed), per-move difficulty
+(reach, hold quality, overhang; dynos count as 1), energy that difficulty drains and good holds restore,
+fatigue that raises the fall chance as energy drops, dynos with a landing check, a foot rule (feet at
+least 0.12 H below the hip), a solved torso height, and foot-zone candidates for extended legs.
+
+Fall tuning (heuristic, VAL, procedural, 500 eps): every fall term scaled by one factor s so the shape
+stays as specified. s = 1: 7.2%, 0.4: 31.6%, 0.25: 44.4%, **0.15: 56.0%** (chosen; 53.9% at 1,000 eps),
+0.1: 63.6%. Value-only change.
+
+| run | boulders | change | val success (1,000 eps) | mean steps to top | wall time |
+|-----|----------|--------|-------------------------|-------------------|-----------|
+| heuristic | procedural | baseline | 0.539 | 35.3 | n/a |
+| heuristic | web | baseline | 0.652 | 29.9 | n/a |
+| v5-base | procedural (train) | defaults, 1M steps, 8 subproc envs | 0.612 procedural / 0.710 web | 38.2 / 38.7 | ~45 min (~380 fps) |
+| v5-web | web (train) | same, trained on the baked demo boulders | **0.752** web | 37.2 | ~22 min (~770 fps) |
+
+Selected on web VAL: v5-web. Held-out (web boulders, 1,000 climbs each), run once for the selected model:
+
+| policy | held-out success | mean steps to top | dyno_fail | pumped | fall |
+|--------|------------------|-------------------|-----------|--------|------|
+| heuristic | 0.620 | 29.9 | 94 | 73 | 196 |
+| v5-web | **0.745** | 38.9 | 39 | 15 | 197 |
+
++12.5 points (SE of the difference ~2 points). The model takes more, safer moves: far fewer missed dynos
+and far less running out of energy. Exported to web/public/models/climber.onnx (127 KB) with both
+held-out results in climber.meta.json; ONNX logits match PyTorch to 5e-6 and the masked argmax agreed
+on 637/637 val steps. The .onnx is git-ignored: host it (for example on Hugging Face) to ship it.

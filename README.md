@@ -13,11 +13,11 @@ exactly on a hold.
 | Area | State |
 | --- | --- |
 | Viewer | Dot and solid views, fixed-length skeleton with two-bone IK, rigid falls, camera follow, `mountBoulderClimber()` embed API |
-| Simulation | Spec v4: only moves the fixed body can make (reach from shoulders and hips, no crossed limbs), dead ends end the climb, Python and TypeScript twins checked against a shared fixture |
-| Training | MaskablePPO matches the greedy heuristic but does not beat it yet (78.9% vs 77.7% top-out on held-out boulders, inside the noise), so no model ships and the viewer runs the heuristic |
-| Next | Spec v5 (in progress): steeper falls on poor holds, an energy budget, and dynos (jumps) so that planning beats greedy play |
+| Simulation | Spec v5: only moves the fixed body can make, steep falls on poor holds, energy and fatigue from move difficulty, dynos, feet kept below the hips; Python and TypeScript twins checked against a shared fixture |
+| Training | A MaskablePPO climber beats the greedy heuristic on held-out demo boulders: 74.5% vs 62.0% top-out over 1,000 climbs each. The viewer shows the trained policy when `climber.onnx` is present |
+| Next | Link from the portfolio with a short project page; real rock scans (Phase 2, later) |
 
-Phase-by-phase plan: [docs/ROADMAP.md](docs/ROADMAP.md). Training runs and results: [training/EXPERIMENTS.md](training/EXPERIMENTS.md).
+Model: [domvicente31/boulder-climber on Hugging Face](https://huggingface.co/domvicente31/boulder-climber). Phase-by-phase plan: [docs/ROADMAP.md](docs/ROADMAP.md). Training runs and results: [training/EXPERIMENTS.md](training/EXPERIMENTS.md).
 
 ## How it works
 
@@ -53,6 +53,7 @@ npm install
 npm run dev          # local viewer
 npm test             # sim parity + skeleton + dot tests
 npm run build:lib    # embeddable build in web/dist-lib/
+npm run bake:boulders  # demo boulders -> assets/boulders/web/ for training/eval with --boulders web (~5 min)
 ```
 
 Training (Windows paths shown; on macOS/Linux use `.venv/bin/activate`):
@@ -63,12 +64,26 @@ python -m venv .venv
 .venv/Scripts/activate
 pip install -e ".[dev]"
 pytest
-python -m climb.eval --split val                      # heuristic baseline
-python -m climb.train --timesteps 1000000 --n-envs 8 --vec subproc --out runs/my-run
-python -m climb.export_onnx --model runs/my-run/model.zip --out ../web/public/models/climber.onnx
+python -m climb.eval --split val --boulders web       # heuristic baseline on the demo's boulders
+# build on the published best model (Hugging Face holds the current checkpoint)
+python -m climb.train --resume-hf domvicente31/boulder-climber --boulders web --timesteps 1000000 --n-envs 8 --vec subproc --out runs/my-run
+python -m climb.export_onnx --model runs/my-run/model.zip --out ../web/public/models/climber.onnx --heldout-json runs/my-run/heldout.json --baseline-json runs/heuristic_heldout.json
 ```
 
+`--boulders web` needs the baked demo boulders (`cd web && npm run bake:boulders`). Drop `--resume-hf` to
+train from scratch, which is required after a sim spec change: a checkpoint from another spec is refused.
 Train with the laptop plugged in: Windows Modern Standby pauses long runs on battery.
+
+Publish a better model back to the Hugging Face Hub (once: `hf auth login` with a write token):
+
+```bash
+python scripts/publish_hf.py --repo domvicente31/boulder-climber --checkpoint runs/my-run
+```
+
+It uploads `climber.onnx`, `climber.meta.json`, a generated model card and the training checkpoint, so the
+next run resumes from it. It refuses unless the run's validation success beats the hosted one (`--force`
+overrides), so the hosted model only gets better. The dev page loads the hosted model by default; open it
+with `?model=local` to try a freshly exported `web/public/models/climber.onnx`, or set `VITE_MODEL_URL`.
 
 ## Embed it
 
@@ -76,13 +91,25 @@ Train with the laptop plugged in: Windows Modern Standby pauses long runs on bat
 <div id="climber" style="height:520px"></div>
 <script type="module">
   import { mountBoulderClimber } from '/assets/boulder-climber.js';
-  mountBoulderClimber(document.getElementById('climber'), { modelUrl: '/models/climber.onnx' });
+  mountBoulderClimber(document.getElementById('climber'), {
+    modelUrl: 'https://huggingface.co/domvicente31/boulder-climber/resolve/main/climber.onnx',
+  });
 </script>
 ```
 
-Options include `style: 'dots' | 'solid'` and `dots` (overrides for colors, sizes and dot counts). Without a
+Options include `style: 'dots' | 'solid'`, `dots` (overrides for colors, sizes and dot counts), `showReach`
+(rings on the holds the climber can reach before each move, default off), `difficulty: 'easy' | 'normal' | 'hard'`
+(scales fall chances by 0.5 / 1 / 1.6; the model was trained on Normal), `celebrate` (on a topout the climber mantles onto
+the summit, raises its arms and a burst goes off before the climb resets, default on), `stepMs`, `showEnergy` and `showControls`.
+Inside a scrolling page, pass `zoom: false` (the wheel scrolls the page) and `orbit: false` (touch swipes scroll the
+page); the widget pauses itself while off-screen (`pauseOffscreen`, default on).
+With a model loaded, the panel's Compare button replays the boulder with the same fall dice, heuristic first. Without a
 model, or with one trained on a different spec version, the widget falls back to the heuristic climber.
 In React, call `mountBoulderClimber` in `useEffect` and return the handle's `dispose` as the cleanup.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The model on Hugging Face uses the same license.
 
 ## Rules for contributors
 

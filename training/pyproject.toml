@@ -18,6 +18,7 @@ dependencies = [
   "onnxruntime",
   "trimesh",
   "tensorboard",
+  "huggingface_hub>=0.26",
 ]
 
 [project.optional-dependencies]

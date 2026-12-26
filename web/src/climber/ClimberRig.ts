@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { BodyFrame, Vec3 } from '../sim/ClimbSim';
 import type { ViewportUniform } from '../scene/dotMaterial';
 import type { DotStyle } from '../scene/dots';
-import { Skeleton } from './Skeleton';
+import { Skeleton, TOPOUT_DURATIONS, type TopoutDurations, type TopoutPhase, type V3 } from './Skeleton';
 import { ClimberDotView, ClimberSolidView } from './ClimberViews';
 
 export type ClimberStyle = 'dots' | 'solid';
@@ -48,6 +48,24 @@ export class ClimberRig {
 
   snap(): void {
     this.skeleton.snap();
+  }
+
+  /** Dyno arc for the move just set with setPose (skipped under reduced motion: the pose snaps). */
+  hop(): void {
+    if (!this.reducedMotion) this.skeleton.startHop();
+  }
+
+  /**
+   * Topout celebration: mantle onto `summit`, stand facing `facing` with the arms up, hold until snap().
+   * Under reduced motion the figure jumps straight to the standing pose.
+   */
+  topout(summit: V3, facing: V3, durations: TopoutDurations = TOPOUT_DURATIONS): void {
+    this.skeleton.startTopout(summit, facing, durations, this.reducedMotion);
+    this.redraw();
+  }
+
+  get topoutPhase(): TopoutPhase | null {
+    return this.skeleton.topoutPhase;
   }
 
   /** Rigid fall from the current pose (callers skip this under prefers-reduced-motion). */

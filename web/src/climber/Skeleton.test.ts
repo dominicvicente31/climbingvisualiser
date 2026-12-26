@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import fixture from '../../../shared/fixtures/parity_v4.json';
+import fixture from '../../../shared/fixtures/parity_v5.json';
 import spec from '../../../shared/sim_spec.json';
 import { DEFAULT_PARAMS, generateBoulder } from '../boulder/generator';
 import { mulberry32 } from '../boulder/noise';
@@ -167,9 +167,56 @@ describe('figure build', () => {
       expect(L[1]).toBeCloseTo(R[1], 9);
       expect(L[2]).toBeCloseTo(R[2], 9);
     }
-    // elbows point down and out; knees out and away from the rock
-    expect(sk.joint(J.L_ELBOW)[0]).toBeLessThan(sk.joint(J.L_SHOULDER)[0]);
+    // elbows point out and back off the wall; knees turn out, never backward and never into the rock
+    const mid = (a: V3, b: V3) => a.map((c, k) => (c + b[k]) / 2);
+    expect(sk.joint(J.L_ELBOW)[0]).toBeLessThan(mid(sk.joint(J.L_SHOULDER), sk.joint(J.L_HAND))[0]);
+    expect(sk.joint(J.L_ELBOW)[2]).toBeGreaterThan(mid(sk.joint(J.L_SHOULDER), sk.joint(J.L_HAND))[2]);
+    expect(sk.joint(J.L_KNEE)[0]).toBeLessThan(mid(sk.joint(J.L_HIP), sk.joint(J.L_FOOT))[0]);
+    expect(sk.joint(J.L_KNEE)[2]).toBeLessThanOrEqual(mid(sk.joint(J.L_HIP), sk.joint(J.L_FOOT))[2] + 1e-9);
     expect(sk.joint(J.L_KNEE)[2]).toBeGreaterThan(0);
+  });
+
+  it('a dyno arcs the torso up and off the wall without changing any bone length', () => {
+    const n: Vec3 = [0, 0, 1];
+    const wall: Hold[] = ([[-0.12, 1.2, 0], [0.12, 1.2, 0], [-0.08, 0.8, 0], [0.08, 0.8, 0]] as Vec3[]).map((position) => ({ position, normal: n, quality: 1 }));
+    const sk = new Skeleton();
+    const frame = computeBodyFrame(wall, [0, 1, 2, 3]);
+    sk.setTarget(frame, wall.map((h) => h.position));
+    const rest = sk.joint(J.COM);
+    sk.startHop(0.4);
+    let peakUp = 0, peakOut = 0;
+    for (let f = 0; f < 30; f++) {
+      sk.update(1 / 60);
+      expectFixedBones(sk);
+      peakUp = Math.max(peakUp, sk.joint(J.COM)[1] - rest[1]);
+      peakOut = Math.max(peakOut, sk.joint(J.COM)[2] - rest[2]);
+    }
+    expect(sk.hopping).toBe(false);
+    expect(peakUp).toBeGreaterThan(0.15 * sk.H); // visibly airborne
+    expect(peakOut).toBeGreaterThan(0.03 * sk.H); // and off the wall
+    expect(vdist(sk.joint(J.COM), rest)).toBeLessThan(1e-9); // lands back on the pose
+  });
+
+  it('elbows and knees never flip while a hand or foot sweeps across the wall', () => {
+    const n: Vec3 = [0, 0, 1];
+    const base: Vec3[] = [[-0.12, 1.2, 0], [0.12, 1.2, 0], [-0.08, 0.8, 0], [0.08, 0.8, 0]];
+    const wall = base.map((position) => ({ position, normal: n, quality: 1 }));
+    const frame = computeBodyFrame(wall, [0, 1, 2, 3]);
+    const sweep = (limb: number, joint: number, from: Vec3, to: Vec3) => {
+      const sk = new Skeleton();
+      let prev: V3 | null = null;
+      for (let t = 0; t <= 1.0001; t += 0.01) {
+        const eff = base.map((p) => [...p] as Vec3);
+        eff[limb] = from.map((c, k) => c + (to[k] - c) * t) as Vec3;
+        sk.setTarget(frame, eff);
+        const j = sk.joint(joint);
+        if (prev) expect(vdist(prev, j)).toBeLessThan(0.02); // continuous: no sudden swap to the other side
+        prev = j;
+      }
+    };
+    sweep(0, J.L_ELBOW, [-0.35, 1.35, 0], [-0.25, 0.85, 0]); // left hand from high-out to low, past the shoulder
+    sweep(0, J.L_ELBOW, [-0.4, 1.05, 0], [0.05, 1.3, 0]); // left hand from far out to across the body
+    sweep(2, J.L_KNEE, [-0.3, 0.85, 0], [0.0, 0.72, 0]); // left foot from out wide to under the body
   });
 });
 
